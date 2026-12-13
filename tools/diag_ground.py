@@ -1,0 +1,54 @@
+"""Ground check: where did PDAL put the ground, and how high is everything above it?
+
+    python -m tools.diag_ground input.las
+Saves <out>/ground_check.png: colour image | height above ground (with ground points marked).
+"""
+import logging
+import os
+import sys
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+
+def main(path):
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from sptin_v4 import config as C
+    from sptin_v4.features_v4 import compute_point_features
+    from sptin_v4.ground_v4 import run_ground
+    from sptin_v4.io_las import read_las
+    from sptin_v4.rasters import build_rasters
+
+    print(f"GROUND_METHOD={C.GROUND_METHOD} SMRF_WINDOW_M={C.SMRF_WINDOW_M}")
+    ctx = read_las(path)
+    run_ground(ctx)
+    compute_point_features(ctx)
+    build_rasters(ctx)
+    keys = ("ground_source", "ground_backend", "ground_smrf_fraction", "ground_csf_fraction", "grid_res_m")
+    print({k: ctx.reports.get(k) for k in keys}, "ground fraction:", round(float(ctx.is_ground.mean()), 3))
+    R = ctx.rasters
+    gcells = np.zeros(ctx.grid.shape[0] * ctx.grid.shape[1], bool)
+    gcells[ctx.cell[ctx.is_ground]] = True
+    gcells = gcells.reshape(ctx.grid.shape)
+    fig, ax = plt.subplots(1, 2, figsize=(18, 9))
+    if "rgb" in R:
+        ax[0].imshow(np.flipud(R["rgb"]))
+    else:
+        ax[0].imshow(np.flipud(R["hillshade"]), cmap="gray")
+    ax[0].set_title("colour")
+    im = ax[1].imshow(np.flipud(np.clip(R["ndsm"], 0, 8)), cmap="magma")
+    ax[1].contour(np.flipud(gcells.astype(float)), [0.5], colors="cyan", linewidths=0.3)
+    ax[1].set_title("height above ground (m); cyan outline = cells with ground points")
+    plt.colorbar(im, ax=ax[1], fraction=0.04)
+    for a in ax:
+        a.axis("off")
+    out = os.path.join(ctx.out_dir, "ground_check.png")
+    fig.tight_layout()
+    fig.savefig(out, dpi=90)
+    print("saved", out)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
