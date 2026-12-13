@@ -1,0 +1,141 @@
+# sptin_v4/rasters.py
+"""Build 2D rasters from point features, elevations, and RGB image texture for V4.0."""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+from scipy.ndimage import maximum_filter, minimum_filter, uniform_filter
+
+from sptin_v4 import config as C
+from sptin_v4.context import PipelineContext
+from tools.previews import hillshade
+
+logger = logging.getLogger("sptin_v4")
+
+
+def build_rasters(ctx: PipelineContext) -> None:
+    """Populate 2D rasters in ``ctx.rasters`` using points with ``hag >= C.NOISE_LOW_HAG``.
+
+    Args:
+        ctx: ``PipelineContext`` after Phases 1 and 2 with ``grid``, ``cell``,
+            ``rasters["dtm"]`` of shape ``(ny, nx)`` float32 in metres, ``hag`` of
+            shape ``(N,)`` float32 in metres, and ``feats["rough"]``.
+
+    Returns:
+        None. Mutates ``ctx.rasters`` (and ``ctx.feats["texture_rel"]`` when texture is
+        computed) in place, adding south-up ``(ny, nx)`` arrays:
+        - ``dsm``: float32 max elevation in metres, empty cells filled with ``dtm``.
+        - ``ndsm``: float32 ``max(dsm - dtm, 0)`` in metres.
+        - ``count``: float32 valid point count per cell.
+        - ``rough``: float32 mean ``feats["rough"]`` over points with ``hag >= C.CAND_MIN_HAG``.
+        - ``penetration``: float32 height-adaptive share of a cell's points below
+          ``dsm - clip(C.PENETRATION_GAP_FRAC * ndsm, C.PENETRATION_GAP_MIN_M, C.PENETRATION_GAP_M)``
+          (NaN where empty or ``ndsm < 2 * C.PENETRATION_GAP_MIN_M``).
+        - ``step_edge``: float32 0/1 mask of sharp elevation drops using ``C.STEP_SEARCH_M``.
+        - ``jump``: float32 3x3 local DSM range in metres.
+        - ``hillshade``: float32 shaded relief in ``[0, 1]``.
+        - ``rgb``: ``(ny, nx, 3)`` uint8 mean colour of top points (only when ``ctx.rgb`` exists).
+        - ``ndvi``, ``exg_rel``: float32 mean over top points (only when present in ``ctx.feats``).
+        - ``texture``, ``texture_rel``: float32 local grayscale std and ground-normalized
+          texture (only when ``rgb`` exists and ``grid.res <= C.TEXTURE_MAX_RES_M``; also
+          stores ``texture_ref_median`` and ``texture_ref_mad`` in ``ctx.reports``).
+    """
+    grid = ctx.grid
+    dtm = ctx.rasters["dtm"]
+    valid = ctx.hag >= C.NOISE_LOW_HAG
+    v_idx = np.flatnonzero(valid)
+    v_z = ctx.xyz[v_idx, 2]
+    v_hag = ctx.hag[v_idx]
+    v_cell = ctx.cell[v_idx]
+
+    logger.info(
+        "Building %.2f m rasters on %d valid points (grid=%s)",
+        grid.res,
+        v_idx.size,
+        grid.shape,
+    )
+
+    dsm_raw = grid.rasterize(v_z, v_cell, "max")
+    dsm = np.where(np.isnan(dsm_raw), dtm, dsm_raw).astype(np.float32)
+    ndsm = np.maximum(dsm - dtm, np.float32(0.0)).astype(np.float32)
+    count = grid.rasterize(np.ones(v_idx.size, dtype=np.float32), v_cell, "count")
+
+    cand_m = v_hag >= C.CAND_MIN_HAG
+    rough = grid.rasterize(ctx.feats["rough"][v_idx[cand_m]], v_cell[cand_m], "mean")
+
+    pt_dsm = grid.sample(dsm, v_cell)
+    # Penetration compares each point with the highest point in a small window (a single 25 cm
+    # cell holds only a few points, so per-cell maxima miss the canopy top above them).
+    pen_w = 2 * max(1, round(C.PENETRATION_WIN_M / grid.res / 2)) + 1
+    dsm_win = maximum_filter(dsm, size=pen_w)
+    pt_top = grid.sample(dsm_win, v_cell)
+    gap = np.clip(
+        C.PENETRATION_GAP_FRAC * ndsm,
+        C.PENETRATION_GAP_MIN_M,
+        C.PENETRATION_GAP_M,
+    )
+    pt_gap = grid.sample(gap, v_cell)
+    below_gap = (v_z < (pt_top.astype(np.float64) - pt_gap.astype(np.float64))).astype(np.float32)
+    penetration = grid.rasterize(below_gap, v_cell, "mean")
+    penetration[ndsm < (2.0 * C.PENETRATION_GAP_MIN_M)] = np.nan
+
+    step_win = 2 * max(1, round(C.STEP_SEARCH_M / grid.res)) + 1
+    step_edge = (
+        ((dsm - minimum_filter(dsm, size=step_win)) >= C.STEP_DROP_M)
+        & (ndsm >= C.CAND_MIN_HAG)
+    ).astype(np.float32)
+    jump = (maximum_filter(dsm, size=3) - minimum_filter(dsm, size=3)).astype(np.float32)
+
+    ctx.rasters["dsm"] = dsm
+    ctx.rasters["ndsm"] = ndsm
+    ctx.rasters["count"] = count
+    ctx.rasters["rough"] = rough
+    ctx.rasters["penetration"] = penetration
+    ctx.rasters["step_edge"] = step_edge
+    ctx.rasters["jump"] = jump
+    ctx.rasters["hillshade"] = hillshade(dsm, grid.res)
+
+    # Top points: z >= dsm[cell] - C.TOP_LAYER_M
+    top_m = v_z >= (pt_dsm.astype(np.float64) - C.TOP_LAYER_M)
+    top_idx = v_idx[top_m]
+    top_cell = v_cell[top_m]
+
+    if ctx.rgb is not None:
+        rgb_ch = []
+        for ch in range(3):
+            ch_mean = grid.rasterize(ctx.rgb[top_idx, ch], top_cell, "mean")
+            ch_u8 = np.clip(np.rint(np.nan_to_num(ch_mean, nan=0.0)), 0.0, 255.0).astype(np.uint8)
+            rgb_ch.append(ch_u8)
+        ctx.rasters["rgb"] = np.stack(rgb_ch, axis=-1)
+
+    if "ndvi" in ctx.feats:
+        ctx.rasters["ndvi"] = grid.rasterize(ctx.feats["ndvi"][top_idx], top_cell, "mean")
+
+    if "exg_rel" in ctx.feats:
+        ctx.rasters["exg_rel"] = grid.rasterize(ctx.feats["exg_rel"][top_idx], top_cell, "mean")
+
+    # Image texture (only when RGB exists and grid resolution <= C.TEXTURE_MAX_RES_M)
+    if "rgb" in ctx.rasters and grid.res <= C.TEXTURE_MAX_RES_M:
+        rgb_f = ctx.rasters["rgb"].astype(np.float32)
+        gray = rgb_f.mean(axis=2)
+        valid_tex = ctx.rasters["count"] > 0
+        w_tex = 2 * max(1, round(C.TEXTURE_WIN_M / grid.res / 2)) + 1
+        g = np.where(valid_tex, gray, 0.0)
+        m = uniform_filter(valid_tex.astype(np.float32), w_tex)
+        mean = uniform_filter(g, w_tex) / np.maximum(m, 1e-6)
+        mean2 = uniform_filter(g * g, w_tex) / np.maximum(m, 1e-6)
+        tex = np.sqrt(np.maximum(mean2 - mean * mean, 0.0))
+        tex[~valid_tex] = np.nan
+        ground_cells = valid_tex & (ctx.rasters["ndsm"] < 0.3)
+        gt = tex[ground_cells]
+        gt = gt[np.isfinite(gt)]
+        ref = gt[gt <= np.percentile(gt, C.EXG_REF_GROUND_PCTL)]
+        med = float(np.nanmedian(ref))
+        mad = max(float(np.nanmedian(np.abs(ref - med))) * 1.4826, C.TEXTURE_MAD_FLOOR)
+        ctx.rasters["texture"] = tex.astype(np.float32)
+        ctx.rasters["texture_rel"] = ((tex - med) / mad).astype(np.float32)
+        ctx.reports["texture_ref_median"] = med
+        ctx.reports["texture_ref_mad"] = mad
+        ctx.feats["texture_rel"] = grid.sample(ctx.rasters["texture_rel"], ctx.cell).astype(np.float32)

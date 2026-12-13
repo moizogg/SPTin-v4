@@ -1,0 +1,190 @@
+# sptin_v4/ground_v4.py
+"""Ground mask extraction, density-adaptive DTM construction, and chunked HAG calculation."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy.ndimage import distance_transform_edt, uniform_filter
+
+from sptin_v4 import config as C
+from sptin_v4.context import PipelineContext
+from sptin_v4.grid import Grid
+
+logger = logging.getLogger("sptin_v4")
+
+
+def _import_v33_ground() -> tuple[Any, Any]:
+    """Import V3.3 run_ground_filtering and GroundFilterConfig, adding ./src if needed."""
+    try:
+        from sptinvisualizer.preprocessing.ground import GroundFilterConfig, run_ground_filtering
+        return run_ground_filtering, GroundFilterConfig
+    except ModuleNotFoundError:
+        src_dir = str(Path(__file__).resolve().parent.parent / "src")
+        if os.path.isdir(src_dir) and src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        from sptinvisualizer.preprocessing.ground import GroundFilterConfig, run_ground_filtering
+        return run_ground_filtering, GroundFilterConfig
+
+
+def _choose_grid_res(xy: np.ndarray) -> tuple[float, float]:
+    """Compute occupied 1 m area density (pts/m2) and adaptive grid resolution in metres."""
+    ix_1m = np.floor(xy[:, 0]).astype(np.int64)
+    iy_1m = np.floor(xy[:, 1]).astype(np.int64)
+    ix_rel = ix_1m - int(ix_1m.min())
+    iy_rel = iy_1m - int(iy_1m.min())
+    stride = int(iy_rel.max()) + 1
+    area_m2 = float(np.unique(ix_rel * stride + iy_rel).size)
+    density = float(xy.shape[0]) / max(area_m2, 1.0)
+    raw_res = float(
+        np.clip(
+            np.sqrt(C.GRID_TARGET_PTS_PER_CELL / density),
+            C.GRID_RES_MIN_M,
+            C.GRID_RES_MAX_M,
+        )
+    )
+    res = round(round(raw_res / 0.05) * 0.05, 4)
+    return density, res
+
+
+def run_ground(ctx: PipelineContext) -> None:
+    """Populate density-adaptive grid, cell indices, ground mask, DTM raster, and HAG in ``ctx``.
+
+    Args:
+        ctx: ``PipelineContext`` containing ``xyz`` of shape ``(N, 3)`` float64 in metres
+            and ``orig_class`` of shape ``(N,)`` uint8.
+
+    Returns:
+        None. Mutates ``ctx`` in place to set:
+        - ``ctx.grid``: ``Grid`` with density-adaptive resolution in metres.
+        - ``ctx.cell``: ``(N,)`` int64 flat cell indices.
+        - ``ctx.is_ground``: ``(N,)`` bool ground mask in original point order.
+        - ``ctx.rasters["dtm"]``: ``(ny, nx)`` float32 filled, smoothed DTM in metres.
+        - ``ctx.hag``: ``(N,)`` float32 height above ground in metres.
+        - ``ctx.reports`` entries ``density_pts_m2``, ``grid_res_m``, ``ground_source``,
+          ``ground_backend``, and ``ground_fraction``.
+    """
+    xy = ctx.xyz[:, :2]
+    z = ctx.xyz[:, 2]
+
+    density, res = _choose_grid_res(xy)
+    ctx.reports["density_pts_m2"] = density
+    ctx.reports["grid_res_m"] = res
+    logger.info("Point density=%.2f pts/m2 -> grid_res=%.2f m", density, res)
+
+    ctx.grid = Grid.from_points(xy, res)
+    _, _, ctx.cell = ctx.grid.point_cells(xy)
+
+    provider_mask = ctx.orig_class == C.CLS_GROUND
+    provider_frac = float(np.mean(provider_mask))
+    if C.USE_PROVIDER_GROUND and provider_frac >= C.PROVIDER_GROUND_MIN_FRACTION:
+        is_ground = provider_mask.copy()
+        ctx.reports["ground_source"] = "provider"
+        ctx.reports["ground_backend"] = "provider"
+        logger.info("Using provider ground class (fraction=%.3f)", provider_frac)
+    else:
+        run_ground_filtering, GroundFilterConfig = _import_v33_ground()
+        modality_raw = ctx.reports.get("modality_raw", {})
+        use_multi_return = bool(
+            modality_raw.get("multi_return_available", False)
+            and ctx.return_number is not None
+            and ctx.number_of_returns is not None
+        )
+        gf_cfg = GroundFilterConfig(
+            smrf_returns="last,only" if use_multi_return else "all",
+            csf_returns="last,only" if use_multi_return else "all",
+            allow_fallback=True,
+        )
+        gf_res = run_ground_filtering(
+            ctx.xyz,
+            return_number=ctx.return_number if use_multi_return else None,
+            num_returns=ctx.number_of_returns if use_multi_return else None,
+            config=gf_cfg,
+        )
+
+        backend_used = str(gf_res.backend_used)
+        ctx.reports["ground_backend"] = backend_used
+
+        if backend_used != "pdal":
+            msg = (
+                f"Real PDAL SMRF ground filtering is required (REQUIRE_PDAL_GROUND=True), "
+                f"but V3.3 run_ground_filtering used backend={backend_used!r}. "
+                f"Install PDAL or set REQUIRE_PDAL_GROUND = False in sptin_v4/config.py."
+            )
+            if C.REQUIRE_PDAL_GROUND:
+                raise RuntimeError(msg)
+            logger.warning(
+                "V3.3 ground filtering used fallback backend=%r instead of real PDAL SMRF.",
+                backend_used,
+            )
+
+        smrf_raw = getattr(gf_res, "smrf_mask", None)
+        csf_raw = getattr(gf_res, "csf_mask", None)
+        smrf_mask = (
+            np.asarray(smrf_raw, dtype=bool)
+            if smrf_raw is not None
+            else np.zeros(ctx.n, dtype=bool)
+        )
+        csf_mask = (
+            np.asarray(csf_raw, dtype=bool)
+            if csf_raw is not None
+            else np.zeros(ctx.n, dtype=bool)
+        )
+        has_smrf = bool(smrf_mask.shape == (ctx.n,) and np.any(smrf_mask))
+        has_csf = bool(csf_mask.shape == (ctx.n,) and np.any(csf_mask))
+
+        # Match V3.3 ground_engine.py ground candidate union after fallback: smrf_mask | csf_mask
+        if has_smrf and has_csf:
+            is_ground = smrf_mask | csf_mask
+        elif has_smrf:
+            is_ground = smrf_mask
+        elif has_csf:
+            is_ground = csf_mask
+        else:
+            is_ground = np.zeros(ctx.n, dtype=bool)
+
+        if use_multi_return and ctx.modality == "airborne_lidar":
+            rn = np.asarray(ctx.return_number)
+            nr = np.asarray(ctx.number_of_returns)
+            last_or_only = ((rn == 1) & (nr == 1)) | ((rn == nr) & (nr > 1))
+            is_ground = is_ground & last_or_only
+
+        if is_ground.shape != (ctx.n,):
+            raise RuntimeError(
+                f"V3.3 ground filter returned shape {is_ground.shape}, expected ({ctx.n},)"
+            )
+        ctx.reports["ground_source"] = "smrf"
+        logger.info(
+            "Computed ground mask via backend=%s (fraction=%.3f)",
+            backend_used,
+            float(is_ground.mean()),
+        )
+
+    if not np.any(is_ground):
+        raise RuntimeError("Ground mask is empty; cannot construct DTM.")
+
+    ctx.is_ground = is_ground
+
+    # DTM from mean ground elevation, filled by nearest valid cell and 3x3 smoothed
+    dtm = ctx.grid.rasterize(z[is_ground], ctx.cell[is_ground], "mean")
+    empty = np.isnan(dtm)
+    if np.any(empty):
+        idx = distance_transform_edt(empty, return_distances=False, return_indices=True)
+        dtm = dtm[tuple(idx)]
+    dtm = uniform_filter(dtm.astype(np.float64), size=3).astype(np.float32)
+    ctx.rasters["dtm"] = dtm
+
+    # Chunked bilinear DTM sampling -> HAG in metres (float32)
+    hag = np.empty(ctx.n, dtype=np.float32)
+    for start in range(0, ctx.n, C.CHUNK_POINTS):
+        end = min(start + C.CHUNK_POINTS, ctx.n)
+        dtm_z = ctx.grid.sample_bilinear(dtm, xy[start:end])
+        hag[start:end] = (z[start:end] - dtm_z.astype(np.float64)).astype(np.float32)
+
+    ctx.hag = hag
+    ctx.reports["ground_fraction"] = float(is_ground.mean())
