@@ -32,6 +32,33 @@ def _import_v33_ground() -> tuple[Any, Any]:
         return run_ground_filtering, GroundFilterConfig
 
 
+def estimate_terrain_slope(xyz: np.ndarray, cell_m: float = 10.0, q: float = 5.0) -> float:
+    """Typical terrain slope (rise/run) of the file, robust to buildings and trees.
+
+    Lower envelope = 5th-percentile z per 10 m cell (almost every 10 m cell holds some ground in
+    towns, fields and forests); its gradient between neighbouring cells, median over the file.
+    Flat towns/fields: ~0.00-0.02. Rolling hills: ~0.05-0.15. Mountains: 0.2+.
+    """
+    x, y, z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    ix = ((x - x.min()) / cell_m).astype(np.int64)
+    iy = ((y - y.min()) / cell_m).astype(np.int64)
+    nx, ny = int(ix.max()) + 1, int(iy.max()) + 1
+    key = iy * nx + ix
+    order = np.lexsort((z, key))
+    ks, zs = key[order], z[order]
+    starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    counts = np.diff(np.r_[starts, len(ks)])
+    low = np.full(nx * ny, np.nan)
+    pick = starts + np.minimum((counts * q / 100.0).astype(np.int64), counts - 1)
+    low[ks[starts]] = zs[pick]
+    low = low.reshape(ny, nx)
+    gx = np.diff(low, axis=1)[:-1, :] / cell_m
+    gy = np.diff(low, axis=0)[:, :-1] / cell_m
+    g = np.hypot(gx, gy)                     # steepest-direction slope per 2x2 block
+    g = g[np.isfinite(g)]
+    return float(np.median(g)) if g.size else 0.0
+
+
 def _choose_grid_res(xy: np.ndarray) -> tuple[float, float]:
     """Compute occupied 1 m area density (pts/m2) and adaptive grid resolution in metres."""
     ix_1m = np.floor(xy[:, 0]).astype(np.int64)
@@ -95,11 +122,20 @@ def run_ground(ctx: PipelineContext) -> None:
             and ctx.return_number is not None
             and ctx.number_of_returns is not None
         )
+        if C.SMRF_SLOPE == "auto":
+            terr = estimate_terrain_slope(ctx.xyz)
+            smrf_slope = float(np.clip(C.SMRF_SLOPE_FACTOR * terr + C.SMRF_SLOPE_MARGIN,
+                                       C.SMRF_SLOPE_MIN, C.SMRF_SLOPE_MAX))
+            ctx.reports["terrain_slope"] = round(terr, 4)
+        else:
+            smrf_slope = float(C.SMRF_SLOPE)
+        ctx.reports["smrf_slope"] = round(smrf_slope, 4)
+        logger.info("SMRF slope %.3f (terrain slope estimate %s)", smrf_slope, ctx.reports.get("terrain_slope", "n/a"))
         gf_cfg = GroundFilterConfig(
             smrf_returns="last,only" if use_multi_return else "all",
             csf_returns="last,only" if use_multi_return else "all",
             smrf_window=float(C.SMRF_WINDOW_M),
-            smrf_slope=float(C.SMRF_SLOPE),
+            smrf_slope=float(smrf_slope),
             smrf_threshold=float(C.SMRF_THRESHOLD),
             smrf_scalar=float(C.SMRF_SCALAR),
             allow_fallback=True,

@@ -56,7 +56,7 @@ def main(path):
     run_ground(ctx)
     compute_point_features(ctx)
     build_rasters(ctx)
-    keys = ("ground_source", "ground_backend", "ground_smrf_fraction", "ground_csf_fraction", "grid_res_m")
+    keys = ("terrain_slope", "smrf_slope", "ground_source", "ground_backend", "ground_smrf_fraction", "ground_csf_fraction", "grid_res_m")
     print({k: ctx.reports.get(k) for k in keys}, "ground fraction:", round(float(ctx.is_ground.mean()), 3))
     R = ctx.rasters
     gcells = np.zeros(ctx.grid.shape[0] * ctx.grid.shape[1], bool)

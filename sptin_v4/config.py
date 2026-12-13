@@ -40,9 +40,15 @@ PROVIDER_GROUND_MIN_FRACTION = 0.05
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
 GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
                                   # gets wrong is lost -> big flat roofs in dense towns became ground)
-SMRF_WINDOW_M = 40.0              # must exceed the widest building/roof block (PDAL guidance); 18 m lost the
-                                  # middles of 30-45 m joined roof blocks in Multan
-SMRF_SLOPE = 0.15
+SMRF_WINDOW_M = 60.0              # must exceed the widest building/roof block (PDAL guidance)
+# SMRF only removes an object if it rises more than slope x window above its surroundings, so with the
+# PDAL default slope 0.15 a 3 m roof block wider than ~20 m is never removed (Multan: joined roofs stayed
+# ground). Slope is therefore chosen per file from the measured terrain steepness:
+SMRF_SLOPE = "auto"               # or a number to force it
+SMRF_SLOPE_FACTOR = 2.0           # slope = clip(factor * terrain_slope + margin, min, max)
+SMRF_SLOPE_MARGIN = 0.02
+SMRF_SLOPE_MIN = 0.03             # Multan sweep: 0.03 best of 0.15 / 0.08 / 0.05 / 0.03
+SMRF_SLOPE_MAX = 0.30
 SMRF_THRESHOLD = 0.5
 SMRF_SCALAR = 1.25               # extra height tolerance per unit of local slope (PDAL default 1.25)
 
