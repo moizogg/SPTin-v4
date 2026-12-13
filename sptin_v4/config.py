@@ -119,7 +119,7 @@ BUILDING_WEIGHTS = {
     "sam3":        {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "texture":     {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},   # no separation measured on Ouistreham LiDAR colour
 }
-BUILDING_PRIOR = 0.0
+BUILDING_PRIOR = -1.0             # a candidate needs total evidence > +1.0 (real roofs on Ouistreham: >= +1.7; shrubs: < +0.7)
 UNCERTAIN_ABS_TOTAL = 1.0
 CONFLICT_SCORE = 1.5
 
