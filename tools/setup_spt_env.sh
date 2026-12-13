@@ -59,6 +59,13 @@ $PIP "numpy<2" torch_geometric==2.3.0 torchmetrics==0.11.4 pytorch-lightning pyr
 touch "$ENV/.step_python_deps"
 fi
 
+# packages SPT imports at module level that are not in install.sh's core list (checked against
+# every top-level import in SPT's src/); open3d and torchsparse are only imported lazily, not needed
+if ! "$ENV/bin/python" -c "import IPython, ipywidgets, ipyfilechooser, six, tqdm, colorhash, plotly, seaborn, numba, git, wandb, psutil" 2>/dev/null; then
+  echo ">> notebook/utility packages SPT imports"
+  $PIP ipython ipywidgets ipyfilechooser six tqdm colorhash plotly==5.9.0 seaborn numba gitpython wandb psutil "numpy<2"
+fi
+
 echo ">> superpoint_transformer @ $SPT_COMMIT"
 if [ ! -d "$SPT/src" ]; then
   git clone -q https://github.com/drprojects/superpoint_transformer.git "$SPT"
@@ -112,6 +119,7 @@ build() {   # $1 = folder; shows the real compiler error if it fails
 echo ">> import check"
 (cd "$SPT" && "$ENV/bin/python" -c "
 import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())
+import src, src.data, src.utils, src.transforms, src.models, src.nn
 from src.utils import init_config; from src.transforms import instantiate_datamodule_transforms
 cfg = init_config(overrides=['experiment=semantic/dales']); print('SPT config OK')
 from src.dependencies.FRNN import frnn; print('FRNN OK')")
