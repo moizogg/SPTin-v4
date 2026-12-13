@@ -36,6 +36,7 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     return {
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
+        "planarity": ramp(a("plane_res_med"), R["planarity"][mod]) if _has(cands, "plane_res_med") else None,
         "penetration": ramp(a("pen"), R["penetration"][mod]) if mod == "airborne_lidar" else None,
         "green": green,
         "texture": ramp(a("texture_rel_mean"), R["texture"][mod]) if _has(cands, "texture_rel_mean") else None,

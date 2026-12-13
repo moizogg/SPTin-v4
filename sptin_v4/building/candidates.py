@@ -109,6 +109,17 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
     )
     step_frac = nanmean_by_label(np.where(perim, R["step_edge"], np.nan), labels, idx)
 
+    # flatness over ~2 m: median plane residual on cells far enough from the walls
+    plane = R.get("plane_res")
+    if plane is not None:
+        pw = _cells(C.PLANE_WIN_M / 2.0, res)
+        core = ndimage.binary_erosion(lab_mask, iterations=pw) & lab_mask
+        pr_core = ndimage.labeled_comprehension(np.where(core, plane, np.nan), labels, idx, _nanmedian, np.float64, np.nan)
+        pr_in1 = ndimage.labeled_comprehension(np.where(inner1, plane, np.nan), labels, idx, _nanmedian, np.float64, np.nan)
+        plane_med = np.where(np.isfinite(pr_core), pr_core, pr_in1)
+    else:
+        plane_med = np.full(n, np.nan)
+
     edt = ndimage.distance_transform_edt(lab_mask)
     min_width = 2.0 * ndimage.maximum(edt, labels, idx) * res
     l1, l2 = pca_axes_by_label(labels, idx, ctx.grid)
@@ -124,6 +135,7 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
             "height_med": ndimage.median(ndsm, labels, idx),
             "rough_med": ndimage.labeled_comprehension(rough, labels, idx, _nanmedian, np.float64, np.nan),
             "pen": pen_val,
+            "plane_res_med": plane_med,
             "step_frac": step_frac,
             "min_width_m": min_width,
             "length_m": np.sqrt(12.0 * l1),

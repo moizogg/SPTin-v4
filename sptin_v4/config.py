@@ -57,6 +57,7 @@ PENETRATION_GAP_MIN_M = 0.5
 PENETRATION_WIN_M = 0.75          # the "top" a point is compared with is the highest point within this window
 EXG_MAD_FLOOR = 0.02              # keeps exg_rel units comparable between sites
 TEXTURE_MAD_FLOOR = 1.0
+PLANE_WIN_M = 1.75                # window for the "smooth surface over ~2 m" measure (DSM local quadric residual)
 MULTI_RETURN_WIN_M = 0.75         # neighbourhood for the local multi-return share
 TEXTURE_WIN_M = 1.0
 TEXTURE_MAX_RES_M = 0.35          # above this grid size, texture is not computed (abstains)
@@ -94,6 +95,8 @@ BUILDING_RAMPS = {
              "uav_photogrammetry": (0.10, 0.40, 0.5, -3.0)},
     "exg_rel": {"airborne_lidar": (2.0, 8.0, 0.3, -3.0),
                 "uav_photogrammetry": (2.0, 8.0, 0.3, -3.0)},
+    "planarity": {"airborne_lidar": (0.045, 0.10, 1.0, -2.5),
+                  "uav_photogrammetry": (0.045, 0.10, 1.0, -2.5)},
     "min_width": {"airborne_lidar": (1.2, 2.0, -3.0, 0.0),
                   "uav_photogrammetry": (1.2, 2.0, -3.0, 0.0)},
     "texture": {"airborne_lidar": (2.0, 6.0, 0.3, -1.0),
@@ -107,6 +110,7 @@ BUILDING_WEIGHTS = {
     "step_edge":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "penetration": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "green":       {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "planarity":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "min_width":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "ribbon":      {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "map":         {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},

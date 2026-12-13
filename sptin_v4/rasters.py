@@ -6,13 +6,35 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-from scipy.ndimage import maximum_filter, minimum_filter, uniform_filter
+from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter, uniform_filter
 
 from sptin_v4 import config as C
 from sptin_v4.context import PipelineContext
 from tools.previews import hillshade
 
 logger = logging.getLogger("sptin_v4")
+
+
+def plane_residual(dsm: np.ndarray, res: float, win_m: float) -> np.ndarray:
+    """RMS residual (m) of a local quadric surface fitted to the DSM in a window around every cell.
+
+    z ~ a + b*u + c*v + d*u^2 + e*v^2 + f*u*v. Flat, pitched and domed roof facets fit closely
+    (a 5 m dome: ~0.002 m); hedge and canopy tops do not (0.1-0.7 m on Ouistreham).
+    Closed form: correlations with the 6 basis functions and the inverse of their constant Gram matrix.
+    """
+    from scipy.ndimage import correlate, uniform_filter
+    w = 2 * max(1, int(round(win_m / res / 2))) + 1
+    h = w // 2
+    u = np.arange(-h, h + 1) * res
+    U, V = np.meshgrid(u, u)
+    basis = [np.ones_like(U), U, V, U * U, V * V, U * V]
+    gram_inv = np.linalg.inv(np.array([[float((p * q).sum()) for q in basis] for p in basis]))
+    z = dsm.astype(np.float64)
+    zc = z - float(np.mean(z))                  # one global offset keeps the numbers small; must be constant
+    q = np.stack([correlate(zc, bf) for bf in basis])
+    fitted = np.einsum("kij,kl,lij->ij", q, gram_inv, q)
+    ss = uniform_filter(zc * zc, w) * (w * w)
+    return np.sqrt(np.maximum(ss - fitted, 0.0) / (w * w)).astype(np.float32)
 
 
 def build_rasters(ctx: PipelineContext) -> None:
@@ -96,6 +118,14 @@ def build_rasters(ctx: PipelineContext) -> None:
     ctx.rasters["step_edge"] = step_edge
     ctx.rasters["jump"] = jump
     ctx.rasters["hillshade"] = hillshade(dsm, grid.res)
+    # cells without points would drop to ground level and look "bumpy": give them the nearest surface value
+    empty = np.isnan(dsm_raw)
+    if empty.any() and (~empty).any():
+        near = distance_transform_edt(empty, return_distances=False, return_indices=True)
+        dsm_surf = dsm_raw[tuple(near)]
+    else:
+        dsm_surf = dsm
+    ctx.rasters["plane_res"] = plane_residual(dsm_surf, grid.res, C.PLANE_WIN_M)
 
     # Top points: z >= dsm[cell] - C.TOP_LAYER_M
     top_m = v_z >= (pt_dsm.astype(np.float64) - C.TOP_LAYER_M)
