@@ -80,7 +80,9 @@ def read_points(path: str, intensity_mode: str, stretch_p99: float = 0.5):
     has_int = "intensity" in las.point_format.dimension_names
     raw = np.asarray(las.intensity, dtype=np.float32) if has_int else np.zeros(len(x), np.float32)
     if intensity_mode == "auto":
-        intensity_mode = "dales" if (has_int and np.any(raw > 0)) else "zero"
+        # constant intensity (e.g. photogrammetry exports fill 65535 everywhere) carries no information
+        informative = has_int and np.any(raw > 0) and float(np.ptp(raw)) > 0
+        intensity_mode = "dales" if informative else "zero"
     p = np.percentile(raw, [1, 50, 99]) if len(raw) else np.zeros(3)
     if intensity_mode == "dales":
         inten = np.clip(raw, 0.0, INTENSITY_MAX) / INTENSITY_MAX
