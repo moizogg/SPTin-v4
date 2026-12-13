@@ -263,8 +263,14 @@ def main(argv=None):
         except Exception as exc:
             oom = "out of memory" in repr(exc).lower()
             runner.torch.cuda.empty_cache()
-            if oom and depth < a.max_split:
-                print(f"  {label}: GPU out of memory with {sel.size:,} points -> splitting in 4")
+            if not oom:
+                import traceback
+                tb = traceback.extract_tb(exc.__traceback__)
+                where = " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in tb[-4:][::-1])
+                print(f"  {label}: {exc!r} at {where}"[:600])
+            if (oom and depth < a.max_split) or (not oom and depth < 1):
+                why = "GPU out of memory" if oom else "error"
+                print(f"  {label}: {why} with {sel.size:,} points -> splitting in 4")
                 mx, my = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
                 for q, (qx0, qx1, qy0, qy1) in enumerate(((bx0, mx, by0, my), (mx, bx1, by0, my),
                                                           (bx0, mx, my, by1), (mx, bx1, my, by1))):
