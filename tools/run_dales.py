@@ -1,0 +1,282 @@
+"""Run the official DALES-pretrained Superpoint Transformer (SPT) on any LAS/LAZ.
+
+Writes ``<stem>_dales_probs_f16.npy`` (N, 8) float16 class probabilities in the
+exact point order of the input file, which ``sptin_v4.voters.experts`` reads.
+Rows for points that could not be predicted are NaN (the fuser treats NaN as
+"abstain").
+
+DALES class order: 0 ground, 1 vegetation, 2 cars, 3 trucks, 4 power lines,
+5 fences, 6 poles, 7 buildings.
+
+The model, its preprocessing and its weights are untouched official SPT code
+(https://github.com/drprojects/superpoint_transformer, weights
+spt-2_dales.ckpt from https://zenodo.org/records/8042712), following the
+repo's own tutorial "Using a pretrained model on custom data". Our code only
+does: reading the LAS, unit conversion to metres, tiling with an overlap
+halo, and mapping the per-superpoint probabilities back to every point.
+
+Runs inside the SPT environment (Python 3.10, torch 2.2, CUDA GPU):
+
+    /content/spt_env/bin/python tools/run_dales.py input.las \
+        --spt-dir /content/superpoint_transformer \
+        --ckpt /content/drive/MyDrive/sptin_cache/models/spt-2_dales.ckpt \
+        --out-dir /content/drive/MyDrive/sptin_cache/experts
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+DALES_NAMES = ("ground", "vegetation", "cars", "trucks", "power_lines", "fences", "poles", "buildings")
+DALES_COLOURS = np.array(
+    [[243, 214, 171], [70, 115, 66], [233, 50, 239], [243, 238, 0],
+     [190, 153, 153], [0, 233, 11], [239, 114, 0], [0, 150, 255]], dtype=np.uint8)
+NUM_CLASSES = 8
+INTENSITY_MAX = 60000.0          # official heuristic in src/datasets/dales.py: clip(0, 60000) / 60000
+
+
+# --------------------------------------------------------------------------- input
+def _unit_factors(header) -> tuple[float, float]:
+    """Metres per file unit (xy, z) from the LAS CRS. Assumes metres when unknown."""
+    try:
+        crs = header.parse_crs()
+    except Exception:
+        crs = None
+    if crs is None:
+        print("  CRS: none found, assuming metres")
+        return 1.0, 1.0
+    horiz = crs.sub_crs_list[0] if crs.is_compound else crs
+    if horiz.is_geographic:
+        raise SystemExit("Geographic (degree) coordinates are not supported; reproject to a metric CRS first.")
+    fxy = float(horiz.axis_info[0].unit_conversion_factor)
+    fz = fxy
+    if crs.is_compound and len(crs.sub_crs_list) > 1:
+        vert = next((s for s in crs.sub_crs_list[1:] if s.is_vertical), crs.sub_crs_list[1])
+        if vert.axis_info:
+            fz = float(vert.axis_info[0].unit_conversion_factor)
+    print(f"  CRS: {horiz.name} | xy factor {fxy:g} m/unit, z factor {fz:g} m/unit")
+    return fxy, fz
+
+
+def read_points(path: str, intensity_mode: str, stretch_p99: float = 0.5):
+    import laspy
+
+    las = laspy.read(path)
+    fxy, fz = _unit_factors(las.header)
+    x = np.asarray(las.x, dtype=np.float64) * fxy
+    y = np.asarray(las.y, dtype=np.float64) * fxy
+    z = np.asarray(las.z, dtype=np.float64) * fz
+
+    has_int = "intensity" in las.point_format.dimension_names
+    raw = np.asarray(las.intensity, dtype=np.float32) if has_int else np.zeros(len(x), np.float32)
+    if intensity_mode == "auto":
+        intensity_mode = "dales" if (has_int and np.any(raw > 0)) else "zero"
+    p = np.percentile(raw, [1, 50, 99]) if len(raw) else np.zeros(3)
+    if intensity_mode == "dales":
+        inten = np.clip(raw, 0.0, INTENSITY_MAX) / INTENSITY_MAX
+    elif intensity_mode == "stretch":     # experimental: put this file's p99 at --stretch-p99
+        inten = np.clip(raw / max(float(p[2]), 1e-6) * stretch_p99, 0.0, 1.0)
+    else:
+        inten = np.zeros(len(x), np.float32)
+    q = np.percentile(inten, [50, 99])
+    print(f"  intensity: mode={intensity_mode} raw p1/p50/p99 = {p[0]:.0f}/{p[1]:.0f}/{p[2]:.0f}"
+          f" -> model input p50/p99 = {q[0]:.3f}/{q[1]:.3f}")
+    if intensity_mode == "dales" and q[1] < 0.02:
+        print("  NOTE: this file's intensity scale is far below the DALES scale, so the model "
+              "effectively sees no intensity. Try --intensity stretch as an A/B test.")
+    return x, y, z, inten.astype(np.float32), intensity_mode
+
+
+# --------------------------------------------------------------------------- tiling
+def make_tiles(x: np.ndarray, y: np.ndarray, tile: float | None, halo: float, target_pts: float):
+    """Square core tiles over the XY extent; each tile also reads a halo for context."""
+    xmin, ymin = float(x.min()), float(y.min())
+    area = max((float(x.max()) - xmin) * (float(y.max()) - ymin), 1.0)
+    density = len(x) / area
+    if tile is None:
+        side = math.sqrt(target_pts / max(density, 1e-6))      # side incl. halo
+        tile = float(np.clip(side - 2.0 * halo, 40.0, 300.0))
+    ix = np.floor((x - xmin) / tile).astype(np.int32)
+    iy = np.floor((y - ymin) / tile).astype(np.int32)
+    nx, ny = int(ix.max()) + 1, int(iy.max()) + 1
+    print(f"  density ~{density:.1f} pts/m2 | core tile {tile:.0f} m + halo {halo:.0f} m | grid {nx} x {ny}")
+    return xmin, ymin, tile, ix, iy, nx, ny
+
+
+# --------------------------------------------------------------------------- SPT
+class SPTRunner:
+    def __init__(self, spt_dir: str, ckpt: str, device: str = "cuda"):
+        import torch
+
+        self.torch = torch
+        os.chdir(spt_dir)                      # init_config / pyrootutils look for .project-root here
+        sys.path.insert(0, spt_dir)
+        import hydra
+        from src.transforms import NAGRemoveKeys, instantiate_datamodule_transforms
+        from src.utils import init_config
+
+        cfg = init_config(overrides=["experiment=semantic/dales", "datamodule.load_full_res_idx=True"])
+        self.cfg = cfg
+        self.NAGRemoveKeys = NAGRemoveKeys
+        t = instantiate_datamodule_transforms(cfg.datamodule)
+        self.pre_transform = t["pre_transform"]
+        self.on_device = t["on_device_test_transform"]
+        self.point_keys = list(cfg.datamodule.point_load_keys)
+        self.segment_keys = list(cfg.datamodule.segment_load_keys)
+
+        model = hydra.utils.instantiate(cfg.model)
+        model = model._load_from_checkpoint(ckpt)
+        self.model = model.eval().to(device)
+        self.device = device
+
+    def predict(self, xyz: np.ndarray, inten: np.ndarray) -> np.ndarray:
+        """(n, 3) metres + (n,) intensity in [0, 1] -> (n, 8) probabilities, input order."""
+        torch = self.torch
+        from src.data import Data
+
+        offset = xyz.min(axis=0)
+        pos = torch.from_numpy((xyz - offset).astype(np.float32))
+        n = pos.shape[0]
+        data = Data(
+            pos=pos,
+            pos_offset=torch.from_numpy(offset.astype(np.float32)),
+            intensity=torch.from_numpy(inten),
+            y=torch.full((n,), NUM_CLASSES, dtype=torch.long),      # "void" label, like an unlabelled test tile
+        )
+        with torch.no_grad():
+            nag = self.pre_transform(data)
+            nag = self.NAGRemoveKeys(level=0, keys=[k for k in nag[0].keys if k not in self.point_keys])(nag)
+            nag = self.NAGRemoveKeys(level="1+", keys=[k for k in nag[1].keys if k not in self.segment_keys])(nag)
+            nag = nag.cuda()                                                  # as in the official tutorial
+            nag = self.on_device(nag)
+            out = self.model(nag)
+            logits = out.logits[0] if out.multi_stage else out.logits         # level-1 superpoints
+            probs_sp = torch.softmax(logits.float(), dim=1)
+            vox = probs_sp[nag[0].super_index]                                # level-0 voxels
+            raw_to_vox = nag[0].sub.to_super_index()                          # every input point -> voxel
+            probs = vox[raw_to_vox].cpu().numpy()
+        if probs.shape[0] != n:
+            raise RuntimeError(f"full-resolution mapping returned {probs.shape[0]} rows for {n} points")
+        return probs
+
+
+# --------------------------------------------------------------------------- preview
+def save_preview(x, y, z, probs, path_png: str, res: float = 0.5):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    ok = ~np.isnan(probs[:, 0])
+    lab = np.full(len(x), -1, np.int16)
+    lab[ok] = np.argmax(probs[ok], axis=1)
+    cx = ((x - x.min()) / res).astype(np.int64)
+    cy = ((y - y.min()) / res).astype(np.int64)
+    W, H = int(cx.max()) + 1, int(cy.max()) + 1
+    order = np.argsort(z)                                     # highest point per cell wins (top view)
+    img = np.full((H, W, 3), 255, np.uint8)
+    l = lab[order]
+    c = np.where(l[:, None] >= 0, DALES_COLOURS[np.clip(l, 0, 7)], np.array([255, 0, 0], np.uint8))
+    img[cy[order], cx[order]] = c
+    img = np.flipud(img)                                      # row 0 = north for display
+    fig, ax = plt.subplots(figsize=(12, 12 * H / max(W, 1) + 0.6))
+    ax.imshow(img, interpolation="nearest")
+    ax.set_axis_off()
+    ax.legend(handles=[Patch(color=DALES_COLOURS[i] / 255, label=DALES_NAMES[i]) for i in range(8)]
+              + [Patch(color=(1, 0, 0), label="no prediction")], loc="upper left",
+              bbox_to_anchor=(1.0, 1.0), fontsize=9)
+    ax.set_title("DALES SPT top view (argmax)")
+    fig.savefig(path_png, dpi=110, bbox_inches="tight")
+    plt.close(fig)
+
+
+# --------------------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("las")
+    ap.add_argument("--spt-dir", default="/content/superpoint_transformer")
+    ap.add_argument("--ckpt", default="/content/drive/MyDrive/sptin_cache/models/spt-2_dales.ckpt")
+    ap.add_argument("--out-dir", default="/content/drive/MyDrive/sptin_cache/experts")
+    ap.add_argument("--tile", type=float, default=None, help="core tile side in metres (default: auto from density)")
+    ap.add_argument("--halo", type=float, default=20.0, help="context margin around each tile, metres")
+    ap.add_argument("--target-pts", type=float, default=2.5e6, help="auto tile size aims at this many points per tile incl. halo")
+    ap.add_argument("--intensity", choices=["auto", "dales", "stretch", "zero"], default="auto",
+                    help="auto = official DALES formula if the file has intensity, else zero")
+    ap.add_argument("--stretch-p99", type=float, default=0.5, help="stretch mode: model value given to the file's 99th percentile")
+    ap.add_argument("--tag", default="", help="optional suffix for output names, e.g. _stretch, for A/B runs")
+    ap.add_argument("--max-tiles", type=int, default=0, help="debug: stop after this many tiles")
+    a = ap.parse_args(argv)
+
+    las_path = os.path.abspath(a.las)
+    stem = Path(las_path).stem
+    os.makedirs(a.out_dir, exist_ok=True)
+    out_npy = os.path.join(a.out_dir, f"{stem}_dales{a.tag}_probs_f16.npy" if a.tag else f"{stem}_dales_probs_f16.npy")
+    t0 = time.time()
+
+    print(f"[1/4] reading {las_path}")
+    x, y, z, inten, imode = read_points(las_path, a.intensity, a.stretch_p99)
+    n = len(x)
+    print(f"  {n:,} points")
+
+    print("[2/4] loading SPT + DALES weights")
+    runner = SPTRunner(a.spt_dir, a.ckpt)
+
+    print("[3/4] predicting tiles")
+    xmin, ymin, tile, ix, iy, nx, ny = make_tiles(x, y, a.tile, a.halo, a.target_pts)
+    probs = np.full((n, NUM_CLASSES), np.nan, dtype=np.float16)
+    failed, done = [], 0
+    cells = [(i, j) for i in range(nx) for j in range(ny)]
+    for k, (i, j) in enumerate(cells):
+        core = np.flatnonzero((ix == i) & (iy == j))
+        if core.size == 0:
+            continue
+        x0, y0 = xmin + i * tile - a.halo, ymin + j * tile - a.halo
+        x1, y1 = xmin + (i + 1) * tile + a.halo, ymin + (j + 1) * tile + a.halo
+        sel = np.flatnonzero((x >= x0) & (x < x1) & (y >= y0) & (y < y1))
+        ts = time.time()
+        try:
+            p = runner.predict(np.column_stack([x[sel], y[sel], z[sel]]), inten[sel])
+            in_core = (ix[sel] == i) & (iy[sel] == j)
+            probs[sel[in_core]] = p[in_core].astype(np.float16)
+            done += 1
+            print(f"  tile {k + 1}/{len(cells)} ({i},{j}): {core.size:,} core / {sel.size:,} read, {time.time() - ts:.1f}s")
+        except Exception as exc:                      # keep going; these points stay NaN (= abstain)
+            failed.append({"tile": [i, j], "points": int(core.size), "error": repr(exc)[:300]})
+            print(f"  tile {k + 1}/{len(cells)} ({i},{j}) FAILED: {exc!r}"[:300])
+        finally:
+            runner.torch.cuda.empty_cache()
+        if a.max_tiles and done >= a.max_tiles:
+            break
+
+    print("[4/4] saving")
+    np.save(out_npy, probs)
+    ok = ~np.isnan(probs[:, 0])
+    lab = np.argmax(np.nan_to_num(probs[ok].astype(np.float32)), axis=1)
+    frac = {DALES_NAMES[c]: round(float(np.mean(lab == c)), 4) for c in range(NUM_CLASSES)} if ok.any() else {}
+    summary = {
+        "input": las_path, "points": n, "predicted_points": int(ok.sum()),
+        "intensity_mode": imode, "tile_m": tile, "halo_m": a.halo,
+        "tiles_ok": done, "tiles_failed": failed, "class_fractions": frac,
+        "seconds": round(time.time() - t0, 1), "output": out_npy,
+        "spt_commit": os.popen(f"git -C {a.spt_dir} rev-parse --short HEAD").read().strip(),
+    }
+    with open(os.path.join(a.out_dir, f"{stem}_dales{a.tag}_summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+    png = os.path.join(a.out_dir, f"{stem}_dales{a.tag}_preview.png")
+    save_preview(x, y, z, probs.astype(np.float32), png)
+    print(json.dumps({k: summary[k] for k in ("points", "predicted_points", "tiles_ok", "class_fractions", "seconds")}, indent=2))
+    if failed:
+        print(f"WARNING: {len(failed)} tile(s) failed; first error: {failed[0]['error']}")
+    print(f"saved {out_npy}\n      {png}")
+
+
+if __name__ == "__main__":
+    main()
