@@ -6,6 +6,7 @@
 # After the first successful run it saves a snapshot to Drive; later sessions restore
 # that snapshot in ~2-3 minutes instead of reinstalling.
 set -euo pipefail
+export MPLBACKEND=Agg      # Colab sets a notebook-only backend the SPT env does not have
 
 ENV=/content/spt_env
 SPT=/content/superpoint_transformer
@@ -106,7 +107,7 @@ build() {   # $1 = folder; shows the real compiler error if it fails
 }
 : > /content/frnn_build.log
 "$ENV/bin/python" -c "import prefix_sum" 2>/dev/null && echo "   prefix_sum already built" || build "$SPT/src/dependencies/FRNN/external/prefix_sum"
-build "$SPT/src/dependencies/FRNN"
+"$ENV/bin/python" -c "import frnn" 2>/dev/null && echo "   FRNN already built" || build "$SPT/src/dependencies/FRNN"
 
 echo ">> import check"
 (cd "$SPT" && "$ENV/bin/python" -c "

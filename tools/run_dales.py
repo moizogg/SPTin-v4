@@ -35,6 +35,8 @@ from pathlib import Path
 
 import numpy as np
 
+os.environ["MPLBACKEND"] = "Agg"   # Colab's notebook backend does not exist in the SPT env
+
 DALES_NAMES = ("ground", "vegetation", "cars", "trucks", "power_lines", "fences", "poles", "buildings")
 DALES_COLOURS = np.array(
     [[243, 214, 171], [70, 115, 66], [233, 50, 239], [243, 238, 0],
