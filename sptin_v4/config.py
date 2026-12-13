@@ -44,6 +44,7 @@ SMRF_WINDOW_M = 40.0              # must exceed the widest building/roof block (
                                   # middles of 30-45 m joined roof blocks in Multan
 SMRF_SLOPE = 0.15
 SMRF_THRESHOLD = 0.5
+SMRF_SCALAR = 1.25               # extra height tolerance per unit of local slope (PDAL default 1.25)
 
 # ---------- point features ----------
 ROUGH_K = 20

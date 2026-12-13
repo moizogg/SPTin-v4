@@ -101,6 +101,7 @@ def run_ground(ctx: PipelineContext) -> None:
             smrf_window=float(C.SMRF_WINDOW_M),
             smrf_slope=float(C.SMRF_SLOPE),
             smrf_threshold=float(C.SMRF_THRESHOLD),
+            smrf_scalar=float(C.SMRF_SCALAR),
             allow_fallback=True,
         )
         gf_res = run_ground_filtering(

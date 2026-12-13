@@ -13,6 +13,36 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 
+def sweep(path, settings):
+    """Run SMRF with several (window, scalar) settings; one height-above-ground panel per setting."""
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    from sptin_v4 import config as C
+    from sptin_v4.ground_v4 import run_ground
+    from sptin_v4.io_las import read_las
+    from sptin_v4.rasters import build_rasters
+    from sptin_v4.features_v4 import compute_point_features
+
+    fig, ax = plt.subplots(1, len(settings), figsize=(6 * len(settings), 6.4))
+    out_dir = None
+    for a, (win, scal) in zip(np.atleast_1d(ax), settings):
+        C.SMRF_WINDOW_M, C.SMRF_SCALAR = float(win), float(scal)
+        ctx = read_las(path)
+        run_ground(ctx)
+        compute_point_features(ctx)
+        build_rasters(ctx)
+        out_dir = ctx.out_dir
+        frac = float(ctx.is_ground.mean())
+        nd = ctx.rasters["ndsm"]
+        print(f"window={win:>5} scalar={scal:<5} ground={frac:.3f}  cells>=2m: {np.mean(nd >= 2):.3f}")
+        a.imshow(np.flipud(np.clip(nd, 0, 6)), cmap="magma", vmin=0, vmax=6)
+        a.set_title(f"SMRF window {win} m, scalar {scal}: ground {frac:.0%}")
+        a.axis("off")
+    out = os.path.join(out_dir, "ground_sweep.png")
+    fig.tight_layout()
+    fig.savefig(out, dpi=80)
+    print("saved", out)
+
+
 def main(path):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     from sptin_v4 import config as C
@@ -51,4 +81,7 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if len(sys.argv) > 2 and sys.argv[2] == "--sweep":
+        sweep(sys.argv[1], [(40, 1.25), (40, 0.0), (100, 1.25), (100, 0.0)])
+    else:
+        main(sys.argv[1])
