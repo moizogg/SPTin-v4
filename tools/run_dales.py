@@ -127,6 +127,7 @@ class SPTRunner:
         from src.transforms import NAGRemoveKeys, instantiate_datamodule_transforms
         from src.utils import init_config
 
+        self._patch_ground_plane()
         cfg = init_config(overrides=["experiment=semantic/dales", "datamodule.load_full_res_idx=True"])
         self.cfg = cfg
         self.NAGRemoveKeys = NAGRemoveKeys
@@ -140,6 +141,38 @@ class SPTRunner:
         model = model._load_from_checkpoint(ckpt)
         self.model = model.eval().to(device)
         self.device = device
+
+    def _patch_ground_plane(self):
+        """SPT's GroundElevation fits one ground plane per tile with GPU RANSAC (1 mm tolerance,
+        100 tries). On rough terrain (dunes, slopes) no plane is found, the library returns None and
+        SPT crashes ('NoneType' object is not subscriptable). Fallback, used only in that case:
+        an ordinary least-squares plane through the same low points SPT already selected."""
+        torch = self.torch
+        import src.transforms.point as P
+        import src.utils.ground as G
+
+        original = G.single_plane_model
+        runner = self
+        runner.plane_fallbacks = 0
+
+        def single_plane_model(pos, random_state=0, residual_threshold=1e-3):
+            try:
+                return original(pos, random_state=random_state, residual_threshold=residual_threshold)
+            except TypeError:
+                runner.plane_fallbacks += 1
+                p = pos.double()
+                A = torch.stack([p[:, 0], p[:, 1], torch.ones_like(p[:, 0])], dim=1)
+                coef = torch.linalg.lstsq(A.cpu(), p[:, 2:3].cpu()).solution.to(pos.device).squeeze(1)
+
+                def predict_elevation(pos_query):
+                    q = pos_query.double()
+                    plane = q[:, 0] * coef[0] + q[:, 1] * coef[1] + coef[2]
+                    return (q[:, 2] - plane).to(pos_query.dtype)
+
+                return predict_elevation
+
+        G.single_plane_model = single_plane_model
+        P.single_plane_model = single_plane_model
 
     def predict(self, xyz: np.ndarray, inten: np.ndarray) -> np.ndarray:
         """(n, 3) metres + (n,) intensity in [0, 1] -> (n, 8) probabilities, input order."""
@@ -336,6 +369,8 @@ def main(argv=None):
         json.dump(summary, f, indent=2)
     png = os.path.join(a.out_dir, f"{stem}_dales{a.tag}_preview.png")
     save_preview(x, y, z, probs.astype(np.float32), png)
+    if getattr(runner, "plane_fallbacks", 0):
+        print(f"  note: ground-plane RANSAC found no plane in {runner.plane_fallbacks} tile(s); least-squares plane used")
     print(json.dumps({k: summary[k] for k in ("points", "predicted_points", "tiles_ok", "class_fractions", "seconds")}, indent=2))
     if failed:
         print(f"WARNING: {len(failed)} tile(s) failed; first error: {failed[0]['error']}")
