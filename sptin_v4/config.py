@@ -45,7 +45,8 @@ SMRF_WINDOW_M = 60.0              # must exceed the widest building/roof block (
 # PDAL default slope 0.15 a 3 m roof block wider than ~20 m is never removed (Multan: joined roofs stayed
 # ground). Slope is therefore chosen per file from the measured terrain steepness:
 SMRF_SLOPE = "auto"               # or a number to force it
-SMRF_SLOPE_FACTOR = 2.0           # slope = clip(factor * terrain_slope + margin, min, max)
+SMRF_SLOPE_FACTOR = 1.5           # slope = clip(factor * terrain_slope + margin, min, max)
+                                  # -> Multan 0.037, Ouistreham 0.088, 12 % hill 0.20
 SMRF_SLOPE_MARGIN = 0.02
 SMRF_SLOPE_MIN = 0.03             # Multan sweep: 0.03 best of 0.15 / 0.08 / 0.05 / 0.03
 SMRF_SLOPE_MAX = 0.30

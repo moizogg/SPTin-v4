@@ -32,12 +32,13 @@ def _import_v33_ground() -> tuple[Any, Any]:
         return run_ground_filtering, GroundFilterConfig
 
 
-def estimate_terrain_slope(xyz: np.ndarray, cell_m: float = 10.0, q: float = 5.0) -> float:
+def estimate_terrain_slope(xyz: np.ndarray, cell_m: float = 20.0, q: float = 2.0) -> float:
     """Typical terrain slope (rise/run) of the file, robust to buildings and trees.
 
-    Lower envelope = 5th-percentile z per 10 m cell (almost every 10 m cell holds some ground in
-    towns, fields and forests); its gradient between neighbouring cells, median over the file.
-    Flat towns/fields: ~0.00-0.02. Rolling hills: ~0.05-0.15. Mountains: 0.2+.
+    Lower envelope = 2nd-percentile z per 20 m cell (almost every 20 m cell holds some ground in
+    towns, fields and forests); steepest-direction gradient between neighbouring cells, median.
+    Measured: Multan 0.011 (flat village), Ouistreham crop 0.045 (its DTM median slope is 0.038),
+    synthetic 5 % / 12 % planes 0.05 / 0.12.
     """
     x, y, z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     ix = ((x - x.min()) / cell_m).astype(np.int64)
