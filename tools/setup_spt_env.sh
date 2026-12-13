@@ -65,12 +65,26 @@ if [ ! -d "$SPT/src" ]; then
 fi
 
 echo ">> FRNN (CUDA build, a few minutes; log: /content/frnn_build.log)"
-export CUDA_HOME=/usr/local/cuda
-export PATH=$CUDA_HOME/bin:$PATH
+# torch 2.2 is built for CUDA 12.1; Colab's system CUDA may be newer (13.x) and its gcc too new
+# for CUDA 12.1. So we compile with a CUDA 12.1 nvcc + gcc 11 installed inside our own env.
+if [ ! -f "$ENV/.step_cuda121" ]; then
+  [ -x "$MM" ] || curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C /content bin/micromamba
+  echo "   installing CUDA 12.1 compiler + gcc 11 into the env"
+  "$MM" install -y -q -p "$ENV" -c nvidia/label/cuda-12.1.1 -c conda-forge \
+      cuda-nvcc cuda-cudart-dev cuda-cccl "gxx_linux-64=11" "gcc_linux-64=11"
+  [ -e "$ENV/lib64" ] || ln -s "$ENV/lib" "$ENV/lib64"
+  touch "$ENV/.step_cuda121"
+fi
+export CUDA_HOME=$ENV
+export PATH=$ENV/bin:$PATH
+export CC=$ENV/bin/x86_64-conda-linux-gnu-gcc
+export CXX=$ENV/bin/x86_64-conda-linux-gnu-g++
+export CPATH=$ENV/include:$ENV/targets/x86_64-linux/include${CPATH:+:$CPATH}
+export LIBRARY_PATH=$ENV/lib:$ENV/targets/x86_64-linux/lib${LIBRARY_PATH:+:$LIBRARY_PATH}
 export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9"      # T4, A100, A10/RTX, L4
 "$ENV/bin/python" -m pip install -q setuptools wheel ninja
-echo "   nvcc: $(nvcc --version | grep release)"
-echo "   gcc:  $(gcc --version | head -1)"
+echo "   nvcc: $("$ENV/bin/nvcc" --version | grep release)"
+echo "   gcc:  $($CC --version | head -1)"
 [ -d "$SPT/src/dependencies/FRNN" ] || git clone -q --recursive https://github.com/lxxue/FRNN.git "$SPT/src/dependencies/FRNN"
 build() {   # $1 = folder; shows the real compiler error if it fails
   if ! (cd "$1" && "$ENV/bin/python" -m pip install -v --no-build-isolation . >> /content/frnn_build.log 2>&1); then
