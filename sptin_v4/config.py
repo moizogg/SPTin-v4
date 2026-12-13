@@ -38,6 +38,12 @@ NOISE_LOW_HAG = -0.5         # non-ground points below this HAG become class 1
 USE_PROVIDER_GROUND = True
 PROVIDER_GROUND_MIN_FRACTION = 0.05
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
+GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
+                                  # gets wrong is lost -> big flat roofs in dense towns became ground)
+SMRF_WINDOW_M = 40.0              # must exceed the widest building/roof block (PDAL guidance); 18 m lost the
+                                  # middles of 30-45 m joined roof blocks in Multan
+SMRF_SLOPE = 0.15
+SMRF_THRESHOLD = 0.5
 
 # ---------- point features ----------
 ROUGH_K = 20

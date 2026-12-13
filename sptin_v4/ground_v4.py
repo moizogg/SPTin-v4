@@ -98,6 +98,9 @@ def run_ground(ctx: PipelineContext) -> None:
         gf_cfg = GroundFilterConfig(
             smrf_returns="last,only" if use_multi_return else "all",
             csf_returns="last,only" if use_multi_return else "all",
+            smrf_window=float(C.SMRF_WINDOW_M),
+            smrf_slope=float(C.SMRF_SLOPE),
+            smrf_threshold=float(C.SMRF_THRESHOLD),
             allow_fallback=True,
         )
         gf_res = run_ground_filtering(
@@ -138,8 +141,11 @@ def run_ground(ctx: PipelineContext) -> None:
         has_smrf = bool(smrf_mask.shape == (ctx.n,) and np.any(smrf_mask))
         has_csf = bool(csf_mask.shape == (ctx.n,) and np.any(csf_mask))
 
-        # Match V3.3 ground_engine.py ground candidate union after fallback: smrf_mask | csf_mask
-        if has_smrf and has_csf:
+        ctx.reports["ground_smrf_fraction"] = float(smrf_mask.mean()) if has_smrf else None
+        ctx.reports["ground_csf_fraction"] = float(csf_mask.mean()) if has_csf else None
+        if has_smrf and C.GROUND_METHOD == "smrf":
+            is_ground = smrf_mask
+        elif has_smrf and has_csf:           # GROUND_METHOD == "smrf_or_csf" (V3.3 behaviour)
             is_ground = smrf_mask | csf_mask
         elif has_smrf:
             is_ground = smrf_mask
@@ -160,9 +166,9 @@ def run_ground(ctx: PipelineContext) -> None:
             )
         ctx.reports["ground_source"] = "smrf"
         logger.info(
-            "Computed ground mask via backend=%s (fraction=%.3f)",
-            backend_used,
-            float(is_ground.mean()),
+            "Computed ground mask via backend=%s method=%s window=%.0f m (fraction=%.3f; smrf=%s csf=%s)",
+            backend_used, C.GROUND_METHOD, C.SMRF_WINDOW_M, float(is_ground.mean()),
+            ctx.reports["ground_smrf_fraction"], ctx.reports["ground_csf_fraction"],
         )
 
     if not np.any(is_ground):
