@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.npy
+*.las
+*.laz
+*.ckpt
+*.pth
+sptin_out/
+dev_out/
+.ipynb_checkpoints/
