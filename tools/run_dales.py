@@ -218,6 +218,7 @@ def main(argv=None):
     ap.add_argument("--tag", default="", help="optional suffix for output names, e.g. _stretch, for A/B runs")
     ap.add_argument("--max-tiles", type=int, default=0, help="debug: stop after this many tiles")
     ap.add_argument("--max-split", type=int, default=3, help="on GPU out-of-memory, split a tile in 4 up to this many times")
+    ap.add_argument("--pts-per-gb", type=float, default=2.8e5, help="max points read per tile per GB of GPU memory")
     ap.add_argument("--resume", action="store_true", help="keep points already predicted in an existing output; run only the rest")
     a = ap.parse_args(argv)
 
@@ -245,41 +246,63 @@ def main(argv=None):
             print(f"  resume: {int((~np.isnan(old[:, 0])).sum()):,} points already predicted, only the rest is run")
     failed, done = [], 0
 
+    # points one tile may read, from GPU memory: a 15 GB T4 handled 4.5 M points, failed at 7.3 M
+    try:
+        gpu_gb = runner.torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
+    except Exception:
+        gpu_gb = 15.0
+    max_read = int(a.pts_per_gb * gpu_gb)
+    print(f"  GPU {gpu_gb:.1f} GB -> at most {max_read:,} points read per tile (bigger tiles are split first)")
+
     def run_box(bx0, bx1, by0, by1, label, depth):
-        """Predict the core box [bx0,bx1) x [by0,by1) with a halo; split in 4 on GPU out-of-memory."""
+        """Predict the core box [bx0,bx1) x [by0,by1) with a halo; split in 4 if too big or out of memory."""
         nonlocal done
         in_box = (x >= bx0) & (x < bx1) & (y >= by0) & (y < by1)
         core = np.flatnonzero(in_box & np.isnan(probs[:, 0]))
         if core.size == 0:
             return
         sel = np.flatnonzero((x >= bx0 - a.halo) & (x < bx1 + a.halo) & (y >= by0 - a.halo) & (y < by1 + a.halo))
+
+        def split(why):
+            print(f"  {label}: {why} with {sel.size:,} points -> splitting in 4")
+            mx, my = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
+            for q, (qx0, qx1, qy0, qy1) in enumerate(((bx0, mx, by0, my), (mx, bx1, by0, my),
+                                                      (bx0, mx, my, by1), (mx, bx1, my, by1))):
+                run_box(qx0, qx1, qy0, qy1, f"{label}.{q + 1}", depth + 1)
+
+        if sel.size > max_read and depth < a.max_split + 2:
+            split("too big for this GPU")
+            return
         ts = time.time()
+        err, oom, where = None, False, ""
         try:
             p = runner.predict(np.column_stack([x[sel], y[sel], z[sel]]), inten[sel])
             keep = in_box[sel]
             probs[sel[keep]] = p[keep].astype(np.float16)
             done += 1
             print(f"  {label}: {int(keep.sum()):,} core / {sel.size:,} read, {time.time() - ts:.1f}s")
+            del p
+            return
         except Exception as exc:
-            oom = "out of memory" in repr(exc).lower()
-            runner.torch.cuda.empty_cache()
+            # keep only text: the exception's traceback holds the failed tile's GPU tensors alive
+            err = repr(exc)
+            oom = "out of memory" in err.lower()
             if not oom:
                 import traceback
                 tb = traceback.extract_tb(exc.__traceback__)
                 where = " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in tb[-4:][::-1])
-                print(f"  {label}: {exc!r} at {where}"[:600])
-            if (oom and depth < a.max_split) or (not oom and depth < 1):
-                why = "GPU out of memory" if oom else "error"
-                print(f"  {label}: {why} with {sel.size:,} points -> splitting in 4")
-                mx, my = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
-                for q, (qx0, qx1, qy0, qy1) in enumerate(((bx0, mx, by0, my), (mx, bx1, by0, my),
-                                                          (bx0, mx, my, by1), (mx, bx1, my, by1))):
-                    run_box(qx0, qx1, qy0, qy1, f"{label}.{q + 1}", depth + 1)
-            else:                                     # keep going; these points stay NaN (= abstain)
-                failed.append({"tile": label, "points": int(core.size), "error": repr(exc)[:300]})
-                print(f"  {label} FAILED: {exc!r}"[:300])
-        finally:
-            runner.torch.cuda.empty_cache()
+            del exc
+        # outside the except block: the failed attempt's memory can now actually be released
+        import gc
+        gc.collect()
+        runner.torch.cuda.empty_cache()
+        if where:
+            print(f"  {label}: {err} at {where}"[:600])
+        if (oom and depth < a.max_split) or (not oom and depth < 1):
+            split("GPU out of memory" if oom else "error")
+        else:                                         # keep going; these points stay NaN (= abstain)
+            failed.append({"tile": label, "points": int(core.size), "error": err[:300]})
+            print(f"  {label} FAILED: {err}"[:300])
 
     cells = [(i, j) for i in range(nx) for j in range(ny)]
     for k, (i, j) in enumerate(cells):
