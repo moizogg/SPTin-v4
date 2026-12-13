@@ -174,7 +174,21 @@ class SPTRunner:
         G.single_plane_model = single_plane_model
         P.single_plane_model = single_plane_model
 
-    def predict(self, xyz: np.ndarray, inten: np.ndarray) -> np.ndarray:
+        # If the caller supplies each point's height above a real ground model (Data.hag, metres;
+        # voxel-averaged by GridSampling3D like any float attribute), use it as the elevation
+        # feature instead of the one-plane-per-tile estimate. Same scaling as SPT's own code.
+        orig_process = P.GroundElevation._process
+
+        def _process(gself, data):
+            if getattr(data, "hag", None) is not None and gself.scale > 0:
+                data.elevation = data.hag.view(-1, 1).float() / gself.scale
+                del data.hag
+                return data
+            return orig_process(gself, data)
+
+        P.GroundElevation._process = _process
+
+    def predict(self, xyz: np.ndarray, inten: np.ndarray, hag: np.ndarray | None = None) -> np.ndarray:
         """(n, 3) metres + (n,) intensity in [0, 1] -> (n, 8) probabilities, input order."""
         torch = self.torch
         from src.data import Data
@@ -188,6 +202,8 @@ class SPTRunner:
             intensity=torch.from_numpy(inten),
             y=torch.full((n,), NUM_CLASSES, dtype=torch.long),      # "void" label, like an unlabelled test tile
         )
+        if hag is not None:
+            data.hag = torch.from_numpy(np.ascontiguousarray(hag, dtype=np.float32))
         with torch.no_grad():
             nag = self.pre_transform(data)
             nag = self.NAGRemoveKeys(level=0, keys=[k for k in nag[0].keys if k not in self.point_keys])(nag)
@@ -252,6 +268,7 @@ def main(argv=None):
     ap.add_argument("--max-tiles", type=int, default=0, help="debug: stop after this many tiles")
     ap.add_argument("--max-split", type=int, default=3, help="on GPU out-of-memory, split a tile in 4 up to this many times")
     ap.add_argument("--pts-per-gb", type=float, default=2.8e5, help="max points read per tile per GB of GPU memory")
+    ap.add_argument("--hag", default=None, help="per-point height-above-ground .npy (default: <out-dir>/<stem>_hag_f32.npy if present; 'none' to ignore)")
     ap.add_argument("--resume", action="store_true", help="keep points already predicted in an existing output; run only the rest")
     a = ap.parse_args(argv)
 
@@ -266,6 +283,18 @@ def main(argv=None):
     n = len(x)
     print(f"  {n:,} points")
 
+    hag = None
+    hag_path = a.hag or os.path.join(a.out_dir, f"{stem}_hag_f32.npy")
+    if a.hag != "none" and os.path.exists(hag_path):
+        hag = np.load(hag_path)
+        if hag.shape != (n,):
+            print(f"  WARNING: {hag_path} has {hag.shape} values for {n} points: ignored")
+            hag = None
+        else:
+            print(f"  height above ground: from {os.path.basename(hag_path)} (our SMRF ground)")
+    if hag is None:
+        print("  height above ground: SPT's own one-plane-per-tile estimate (run tools/export_hag.py first "
+              "for sloping terrain)")
     print("[2/4] loading SPT + DALES weights")
     runner = SPTRunner(a.spt_dir, a.ckpt)
 
@@ -309,7 +338,8 @@ def main(argv=None):
         ts = time.time()
         err, oom, where = None, False, ""
         try:
-            p = runner.predict(np.column_stack([x[sel], y[sel], z[sel]]), inten[sel])
+            p = runner.predict(np.column_stack([x[sel], y[sel], z[sel]]), inten[sel],
+                               None if hag is None else hag[sel])
             keep = in_box[sel]
             probs[sel[keep]] = p[keep].astype(np.float16)
             done += 1
@@ -360,7 +390,7 @@ def main(argv=None):
     frac = {DALES_NAMES[c]: round(float(np.mean(lab == c)), 4) for c in range(NUM_CLASSES)} if ok.any() else {}
     summary = {
         "input": las_path, "points": n, "predicted_points": int(ok.sum()),
-        "intensity_mode": imode, "tile_m": tile, "halo_m": a.halo,
+        "intensity_mode": imode, "elevation_source": "our_hag" if hag is not None else "spt_ransac_plane", "tile_m": tile, "halo_m": a.halo,
         "tiles_ok": done, "tiles_failed": failed, "class_fractions": frac,
         "seconds": round(time.time() - t0, 1), "output": out_npy,
         "spt_commit": os.popen(f"git -C {a.spt_dir} rev-parse --short HEAD").read().strip(),
