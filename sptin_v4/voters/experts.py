@@ -29,17 +29,19 @@ def find_expert_file(ctx: PipelineContext, kind: str, explicit: str | None) -> s
     """Locate ``<stem>_<kind>_probs*.npy`` in the configured cache folders (or an explicit path)."""
     if explicit:
         return explicit if os.path.exists(explicit) else None
-    names = [f"{ctx.stem}_{kind}_probs_f16.npy", f"{ctx.stem}_{kind}_probs.npy"]
+    stems = dict.fromkeys([ctx.stem, ctx.stem.replace(" ", "_")])   # V3.3 notebooks replace spaces
+    names = [f"{st}_{kind}_probs{suf}.npy" for st in stems for suf in ("_f16", "")]
     dirs = list(C.EXPERT_CACHE_DIRS) + [os.path.dirname(ctx.in_path), ctx.out_dir]
     for d in dirs:
         for nm in names:
             p = os.path.join(d, nm)
             if os.path.exists(p):
                 return p
-    for d in dirs:  # one level of sub-folders (no deep Drive crawl)
-        hits = sorted(glob.glob(os.path.join(d, "*", names[0])))
-        if hits:
-            return hits[0]
+    for d in dirs:  # one level of sub-folders (no deep Drive crawl), e.g. /content/work_cache/<stem>/
+        for nm in names:
+            hits = sorted(glob.glob(os.path.join(d, "*", nm)))
+            if hits:
+                return hits[0]
     return None
 
 
