@@ -1,0 +1,232 @@
+# sptin_v4/config.py
+"""Every tunable number of SPTinVisualizer V4.0. Change values here only."""
+
+MODALITIES = ("airborne_lidar", "uav_photogrammetry")
+OUT_ROOT = "/content/sptin_out"
+
+# ---------- general ----------
+CHUNK_POINTS = 2_000_000
+GRID_RES_M = 0.25
+SCORE_CLIP = 4.0
+PROB_EPS = 1e-4
+SEED = 0
+
+# ---------- units ----------
+ASSUME_METRES_IF_NO_CRS = True
+
+# ---------- grid ----------
+GRID_RES_MIN_M = 0.25
+GRID_RES_MAX_M = 1.0
+GRID_TARGET_PTS_PER_CELL = 4.0
+ROUGH_VOXEL_FACTOR = 0.6          # voxel = clip(factor * grid res, ROUGH_VOXEL_M, 0.5)
+
+# ---------- class codes ----------
+CLS_UNDECIDED = 0            # internal only, must never be written to a file
+CLS_UNCLASSIFIED = 1
+CLS_GROUND = 2
+CLS_LOW_VEG = 3
+CLS_MED_VEG = 4
+CLS_HIGH_VEG = 5
+CLS_BUILDING = 6
+CLS_FENCE = 20
+ALLOWED_OUTPUT_CLASSES = (1, 2, 3, 4, 5, 6, 20)
+VEG_LOW_MAX_HAG = 0.5
+VEG_MED_MAX_HAG = 2.0
+NOISE_LOW_HAG = -0.5         # non-ground points below this HAG become class 1
+
+# ---------- ground ----------
+USE_PROVIDER_GROUND = True
+PROVIDER_GROUND_MIN_FRACTION = 0.05
+REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
+
+# ---------- point features ----------
+ROUGH_K = 20
+ROUGH_MIN_HAG = 0.3
+ROUGH_VOXEL_M = 0.15
+ROUGH_RIDGE = 1e-6
+EXG_REF_GROUND_PCTL = 40.0        # greenness and texture are measured against the LESS green / LESS textured part of the ground
+
+# ---------- rasters ----------
+TOP_LAYER_M = 0.3            # points within this of a cell's highest point are its "top" points
+STEP_DROP_M = 1.5
+STEP_SEARCH_CELLS = 3
+STEP_SEARCH_M = 0.75              # replaces STEP_SEARCH_CELLS in code (keep the old key, stop using it)
+PENETRATION_GAP_M = 1.5
+PENETRATION_GAP_FRAC = 0.5        # penetration gap = clip(frac * cell height above ground, MIN, PENETRATION_GAP_M)
+PENETRATION_GAP_MIN_M = 0.5
+PENETRATION_WIN_M = 0.75          # the "top" a point is compared with is the highest point within this window
+EXG_MAD_FLOOR = 0.02              # keeps exg_rel units comparable between sites
+TEXTURE_MAD_FLOOR = 1.0
+MULTI_RETURN_WIN_M = 0.75         # neighbourhood for the local multi-return share
+TEXTURE_WIN_M = 1.0
+TEXTURE_MAX_RES_M = 0.35          # above this grid size, texture is not computed (abstains)
+
+# ---------- map voter ----------
+MAP_ENABLED = True
+MAP_CACHE_DIR = "/content/drive/MyDrive/sptin_cache/maps"
+MAP_BBOX_MARGIN_M = 50.0
+MAP_BUFFER_M = 1.0
+MAP_MIN_BUILDINGS_IN_BBOX = 3
+MAP_DOWNLOAD_TIMEOUT_S = 300
+MAP_INSIDE_MIN_FRACTION = 0.5
+MAP_INSIDE_SCORE = 2.0
+MAP_OUTSIDE_SCORE = -0.7
+
+# ---------- building candidates ----------
+CAND_MIN_HAG = 1.0
+CAND_MIN_AREA_M2 = 6.0
+CAND_SPLIT_JUMP_M = 1.0
+CAND_SMOOTH_MAX_ROUGH = {"airborne_lidar": 0.08, "uav_photogrammetry": 0.06}
+CAND_INTERIOR_ERODE_CELLS = 4
+CAND_INTERIOR_ERODE_M = 1.0       # replaces CAND_INTERIOR_ERODE_CELLS in later phases
+CAND_GROW_M = 0.5                 # used in Phase 4: candidates are grown back to the walls after seeding
+
+# ---------- building voters ----------
+# A ramp is (x0, x1, score_at_x0, score_at_x1) with x0 < x1. None means the voter abstains.
+BUILDING_RAMPS = {
+    "roughness": {"airborne_lidar": (0.02, 0.10, 2.0, -2.0),
+                  "uav_photogrammetry": (0.02, 0.08, 1.0, -1.0)},
+    "step_edge": {"airborne_lidar": (0.2, 0.6, -1.5, 1.5),
+                  "uav_photogrammetry": (0.2, 0.6, -1.5, 1.5)},
+    "penetration": {"airborne_lidar": (0.03, 0.20, 1.0, -3.0),
+                    "uav_photogrammetry": None},
+    "ndvi": {"airborne_lidar": (0.10, 0.40, 0.5, -3.0),
+             "uav_photogrammetry": (0.10, 0.40, 0.5, -3.0)},
+    "exg_rel": {"airborne_lidar": (2.0, 8.0, 0.3, -3.0),
+                "uav_photogrammetry": (2.0, 8.0, 0.3, -3.0)},
+    "min_width": {"airborne_lidar": (1.2, 2.0, -3.0, 0.0),
+                  "uav_photogrammetry": (1.2, 2.0, -3.0, 0.0)},
+    "texture": {"airborne_lidar": (2.0, 6.0, 0.3, -1.0),
+                "uav_photogrammetry": (2.0, 6.0, 0.3, -1.0)},
+}
+RIBBON_MAX_WIDTH_M = 2.5
+RIBBON_MIN_ELONGATION = 8.0
+RIBBON_SCORE = -3.0
+BUILDING_WEIGHTS = {
+    "roughness":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "step_edge":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "penetration": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "green":       {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "min_width":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "ribbon":      {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "map":         {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "dales":       {"airborne_lidar": 0.6, "uav_photogrammetry": 0.3},
+    "flair":       {"airborne_lidar": 0.3, "uav_photogrammetry": 0.4},
+    "sam3":        {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
+    "texture":     {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},   # no separation measured on Ouistreham LiDAR colour
+}
+BUILDING_PRIOR = 0.0
+UNCERTAIN_ABS_TOTAL = 1.0
+CONFLICT_SCORE = 1.5
+
+# ---------- building edge refinement ----------
+EDGE_RING_M = 1.0
+ROOF_TOL_M = {"airborne_lidar": 0.30, "uav_photogrammetry": 0.40}
+OVERHANG_ABOVE_M = 0.5
+FACADE_RING_M = 0.5
+FACADE_MAX_NZ = 0.3
+PARAPET_MAX_ABOVE_M = 1.5
+PARAPET_EDGE_M = 1.0
+PARAPET_MAX_NDVI = 0.30
+PARAPET_MAX_EXG_REL = 6.0        # exg_rel units (MAD floor 0.02): roofs ~0-3, foliage ~10-25
+MIN_POINT_HAG_FOR_BUILDING = 0.3
+
+# ---------- vegetation ----------
+VEG_RAMPS = {
+    "scattering": {"airborne_lidar": (0.01, 0.08, -1.5, 1.5),
+                   "uav_photogrammetry": (0.01, 0.06, -0.8, 0.8)},
+    "multi_return": {"airborne_lidar": (0.05, 0.20, -0.5, 2.0),
+                     "uav_photogrammetry": None},
+    "ndvi": {"airborne_lidar": (0.05, 0.30, -1.5, 2.5),
+             "uav_photogrammetry": (0.05, 0.30, -1.5, 2.5)},
+    "exg_rel": {"airborne_lidar": (0.5, 4.0, -1.0, 1.5),
+                "uav_photogrammetry": (0.5, 4.0, -1.0, 1.5)},
+    "texture": {"airborne_lidar": (1.0, 5.0, -0.3, 1.0),
+                "uav_photogrammetry": (1.0, 5.0, -0.3, 1.0)},
+}
+VEG_WEIGHTS = {
+    "scattering":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "multi_return": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "green":        {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "dales":        {"airborne_lidar": 0.7, "uav_photogrammetry": 0.5},
+    "flair":        {"airborne_lidar": 0.3, "uav_photogrammetry": 0.4},
+    "car":          {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "sam3":         {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
+    "sam3_car":     {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
+    "texture":      {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},
+}
+VEG_PRIOR = 1.0
+CAR_MIN_HAG = 0.8
+CAR_MAX_HAG = 3.5
+CAR_MIN_LEN_M = 2.5
+CAR_MAX_LEN_M = 7.5
+CAR_MIN_WIDTH_M = 1.4
+CAR_MAX_WIDTH_M = 2.8
+CAR_SCORE = -3.0
+
+# ---------- fence ----------
+FENCE_MAX_HALF_WIDTH_M = {"airborne_lidar": 0.62, "uav_photogrammetry": 0.62}
+FENCE_MIN_HEIGHT_M = 0.5
+FENCE_MIN_LENGTH_M = 2.5
+FENCE_POINT_MIN_HAG = 0.2
+FENCE_GOAT_SCORE = 2.5
+FENCE_PRIOR = -0.5
+FENCE_DALES_MIN_SCORE = -1.0
+FENCE_WEIGHTS = {
+    "goat":  {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "dales": {"airborne_lidar": 0.5, "uav_photogrammetry": 0.3},
+    "veto":  {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+}
+FENCE_SIDE_OFFSET_M = 1.0
+FENCE_PARAPET_ROOF_FRAC = 0.5
+HEDGE_MIN_THICK_M = 0.5
+MESH_MAX_THICK_M = 0.15
+HEDGE_MIN_MULTI_RETURN = 0.15
+HEDGE_MIN_NDVI = 0.25
+HEDGE_MIN_EXG_REL = 6.0
+HEDGE_VETO_SCORE = -4.0
+
+# ---------- finalize ----------
+SMOOTH_ITERS = 1
+SMOOTH_FROZEN = (2, 6, 20)
+SMOOTH_K = 8
+SMOOTH_MIN_AGREE = 6
+
+# ---------- expert caches (DALES / FLAIR probabilities computed outside this pipeline) ----------
+# Each expert writes one (N, k) float16 .npy per input file, in the input's point order.
+EXPERT_CACHE_DIRS = (
+    "/content/drive/MyDrive/sptin_cache/experts",
+    "/content/drive/MyDrive/SPTinVisualizer_v8",
+    "/content/work_cache",
+    "/content",
+)
+DALES_PROBS_PATH = None          # explicit path overrides the search, e.g. "/content/drive/MyDrive/x_dales_probs_f16.npy"
+FLAIR_PROBS_PATH = None
+DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "fence": 5, "building": 7}
+
+# ---------- fence detector (vectorized port of the V3.3 GOAT engine) ----------
+FENCE_CAND_MIN_HAG = 0.25
+FENCE_CAND_MAX_HAG = 3.8
+FENCE_ROOF_SHIELD_M = 0.9         # candidate points this close to a building are never fence
+FENCE_WINDOW_M = 2.25
+FENCE_SEED_MIN_CELLS = 5
+FENCE_SEED_MIN_HMAX = 0.45
+FENCE_MAX_BASE_HAG = 0.75         # the wall must reach down to the ground within the window
+FENCE_MAX_TOP_STD_M = 0.58        # uniform top height
+FENCE_MIN_LINEARITY = 0.86
+FENCE_SEED_MIN_ALONG_M = 1.5
+FENCE_CAR_MIN_NZ = 0.72
+FENCE_CAR_MIN_WIDTH_M = 0.9
+FENCE_CORNER_RESCUE_M = 0.5
+
+# ---------- output ----------
+OUTPUT_EXT = "laz"                # "laz" (needs lazrs) or "las"
+WRITE_DEBUG_PNGS = True
+
+# ---------- SAM 3 (Phase 9, optional) ----------
+SAM3_ENABLED = False
+SAM3_TILE_PX = 1008
+SAM3_OVERLAP_PX = 128
+SAM3_PROMPTS_BUILDING = ("building", "roof")
+SAM3_PROMPTS_VEG = ("tree", "bush", "hedge", "grass")
+SAM3_PROMPTS_CAR = ("car", "truck")
