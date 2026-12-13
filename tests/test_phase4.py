@@ -25,6 +25,8 @@ def check_and_report(ctx, cands: pd.DataFrame) -> None:
         assert col in cands.columns, col
     print(f"voters used: {ctx.reports['building_voters']}")
     print(f"candidates={len(cands)}  buildings={int(cands.is_building.sum())}  uncertain={int(cands.uncertain.sum())}")
+    if "status" in cands:
+        print("status:", cands["status"].value_counts().to_dict())
     acc = cands[cands.is_building]
     print(f"accepted building area: {acc.area_m2.sum():,.0f} m2; smallest accepted: {acc.area_m2.min():.1f} m2")
     w = [c for c in cands.columns if c.startswith("w_")]

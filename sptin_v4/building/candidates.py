@@ -50,6 +50,31 @@ def _nanmedian(v: np.ndarray) -> float:
     return float(np.median(v)) if v.size else float("nan")
 
 
+def rectilinearity_by_label(labels: np.ndarray, n: int, tol_cells: float = 1.0) -> np.ndarray:
+    """How right-angled each object's outline is, 0..1 (length-weighted 4-fold orientation coherence).
+
+    The outline is simplified to straight segments; each segment votes with its length for its
+    direction modulo 90 deg. Buildings (straight walls at right angles): ~0.6-0.9. Bushes / trees
+    (blobs): ~0.1-0.5. Independent of sensor, so it works for LiDAR and photogrammetry alike.
+    """
+    from skimage.measure import approximate_polygon, find_contours
+
+    out = np.full(n, np.nan)
+    for i, sl in enumerate(ndimage.find_objects(labels, max_label=n)):
+        if sl is None:
+            continue
+        m = np.pad(labels[sl] == i + 1, 2).astype(np.float32)
+        tot, acc = 0.0, 0j
+        for c in find_contours(m, 0.5):
+            p = approximate_polygon(c, tolerance=tol_cells)
+            v = np.diff(p, axis=0)
+            seg = np.hypot(v[:, 0], v[:, 1])
+            acc += (seg * np.exp(4j * np.arctan2(v[:, 0], v[:, 1]))).sum()
+            tot += seg.sum()
+        out[i] = abs(acc) / tot if tot > 0 else np.nan
+    return out
+
+
 def _cells(m: float, res: float) -> int:
     return max(1, int(round(m / res)))
 
@@ -140,6 +165,7 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
             "min_width_m": min_width,
             "length_m": np.sqrt(12.0 * l1),
             "elongation": np.sqrt(l1 / l2),
+            "rectilin": rectilinearity_by_label(labels, n),
             "ndvi_mean": opt("ndvi"),
             "exg_rel_mean": opt("exg_rel"),
             "texture_rel_mean": opt("texture_rel"),
@@ -150,5 +176,8 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
         },
         index=pd.Index(idx, name="cand_id"),
     )
+    if C.PT_GEOM.get("enabled", True):
+        from sptin_v4.building.point_geometry import point_geometry_by_candidate
+        df = df.join(point_geometry_by_candidate(ctx, n))
     logger.info("Building candidates: %d", n)
     return df

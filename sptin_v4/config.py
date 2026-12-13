@@ -101,6 +101,15 @@ BUILDING_RAMPS = {
                   "uav_photogrammetry": (1.2, 2.0, -3.0, 0.0)},
     "texture": {"airborne_lidar": (2.0, 6.0, 0.3, -1.0),
                 "uav_photogrammetry": (2.0, 6.0, 0.3, -1.0)},
+    # 3D point tests (point_geometry.py). Ouistreham crop: flat roofs 0.8-1.0 / 1-3 deg,
+    # pitched roofs 0.57-0.70 / 5-6.6 deg, trees and hedges mostly < 0.35 / 10-23 deg.
+    "pt_flat": {"airborne_lidar": (0.35, 0.75, -2.0, 1.5),
+                "uav_photogrammetry": (0.35, 0.75, -2.0, 1.5)},
+    # outline right-angledness (candidates.rectilinearity_by_label): roofs 0.6-0.9, bushes 0.1-0.5
+    "rectilin": {"airborne_lidar": (0.3, 0.7, -1.5, 1.0),
+                 "uav_photogrammetry": (0.3, 0.7, -1.5, 1.0)},
+    "pt_disp": {"airborne_lidar": (4.0, 12.0, 1.0, -2.5),
+                "uav_photogrammetry": (5.0, 15.0, 1.0, -2.5)},
 }
 RIBBON_MAX_WIDTH_M = 2.5
 RIBBON_MIN_ELONGATION = 8.0
@@ -118,7 +127,33 @@ BUILDING_WEIGHTS = {
     "flair":       {"airborne_lidar": 0.3, "uav_photogrammetry": 0.4},
     "sam3":        {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "texture":     {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},   # no separation measured on Ouistreham LiDAR colour
+    "pt_flat":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "pt_disp":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "rectilin":    {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
 }
+# 3-way decision on the fused total (IGN-style): confirmed / refuted / uncertain.
+# "unknown" = little evidence either way (sum of |votes| small); "contested" = strong votes that cancel.
+DECIDE_CONFIRM = 1.5
+DECIDE_REFUTE = -1.5
+DECIDE_LOW_EVIDENCE = 3.0
+# Point-level (3D) geometry tests per candidate (sptin_v4/building/point_geometry.py)
+PT_GEOM = {
+    "fit_k": 16,                       # neighbours for the local plane fit
+    "fit_r_spacings": 4.0,             # fit radius = this many point spacings ...
+    "fit_r_min": 0.5, "fit_r_max": 1.5,  # ... clipped to [min, max] metres
+    "top_band_m": 0.3,                 # "top" points: within this of the cell's highest point
+    # facet flatness: share of ~1.5 m patches whose points lie on one plane (inlier share >= min_inlier)
+    "patch_r_m": {"airborne_lidar": 0.75, "uav_photogrammetry": 1.0},
+    "patch_tol_m": {"airborne_lidar": 0.10, "uav_photogrammetry": 0.15},
+    "patch_min_inlier": 0.8,
+    "patch_query_spacing_m": 0.25,
+    "min_patches": 8,
+    "disp_r_m": {"airborne_lidar": 1.5, "uav_photogrammetry": 2.0},
+    "disp_k": 40,
+    "min_top_pts": 20,
+    "wall_ring_m": 1.0, "wall_min_hag": 0.5, "wall_max_nz": 0.35,
+}
+
 BUILDING_PRIOR = -1.0             # a candidate needs total evidence > +1.0 (real roofs on Ouistreham: >= +1.7; shrubs: < +0.7)
 UNCERTAIN_ABS_TOTAL = 1.0
 CONFLICT_SCORE = 1.5

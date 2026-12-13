@@ -31,12 +31,22 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         green = ramp(a("exg_rel_mean"), R["exg_rel"][mod])
     else:
         green = None
+    has_pt = _has(cands, "pt_planar_frac")
+    pt_ok = np.isfinite(a("pt_planar_frac")) if has_pt else np.zeros(len(cands), bool)
+    planarity = ramp(a("plane_res_med"), R["planarity"][mod]) if _has(cands, "plane_res_med") else None
+    if planarity is not None:
+        # the 3D facet test supersedes the DSM one where the object has enough points
+        # (the DSM version is fooled by scan gaps, e.g. the white-roof building on Ouistreham)
+        planarity = np.where(pt_ok, np.nan, planarity).astype(np.float32)
     ribbon = np.where((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION),
                       C.RIBBON_SCORE, 0.0).astype(np.float32)
     return {
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
-        "planarity": ramp(a("plane_res_med"), R["planarity"][mod]) if _has(cands, "plane_res_med") else None,
+        "planarity": planarity,
+        "rectilin": ramp(a("rectilin"), R["rectilin"][mod]) if _has(cands, "rectilin") else None,
+        "pt_flat": ramp(a("pt_planar_frac"), R["pt_flat"][mod]) if has_pt else None,
+        "pt_disp": ramp(a("pt_normal_disp"), R["pt_disp"][mod]) if _has(cands, "pt_normal_disp") else None,
         "penetration": ramp(a("pen"), R["penetration"][mod]) if mod == "airborne_lidar" else None,
         "green": green,
         "texture": ramp(a("texture_rel_mean"), R["texture"][mod]) if _has(cands, "texture_rel_mean") else None,
@@ -64,6 +74,16 @@ def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:
     out["total"] = np.round(total, 3)
     out["is_building"] = total > 0
     out["uncertain"] = flag_uncertain(total, contrib)
+    evidence = np.zeros(len(out), np.float32)
+    for c in contrib.values():
+        evidence += np.abs(c)
+    out["evidence"] = np.round(evidence, 3)                      # how much the voters said, either way
+    status = np.where(total >= C.DECIDE_CONFIRM, "confirmed",
+                      np.where(total <= C.DECIDE_REFUTE, "refuted", "uncertain")).astype(object)
+    unc = status == "uncertain"
+    status[unc & (evidence < C.DECIDE_LOW_EVIDENCE)] = "uncertain_unknown"
+    status[unc & (evidence >= C.DECIDE_LOW_EVIDENCE)] = "uncertain_contested"
+    out["status"] = status
     out["voters"] = ",".join(sorted(contrib))
 
     acc_ids = out.index.to_numpy()[out["is_building"].to_numpy()]
@@ -80,6 +100,7 @@ def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:
         n_buildings=int(out["is_building"].sum()),
         n_building_uncertain=int(out["uncertain"].sum()),
         building_voters=sorted(contrib),
+        building_status=out["status"].value_counts().to_dict(),
     )
     logger.info("Buildings: %d of %d candidates accepted (%d uncertain); voters=%s",
                 ctx.reports["n_buildings"], len(out), ctx.reports["n_building_uncertain"], sorted(contrib))
