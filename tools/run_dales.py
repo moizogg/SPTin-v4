@@ -211,12 +211,14 @@ def main(argv=None):
     ap.add_argument("--out-dir", default="/content/drive/MyDrive/sptin_cache/experts")
     ap.add_argument("--tile", type=float, default=None, help="core tile side in metres (default: auto from density)")
     ap.add_argument("--halo", type=float, default=20.0, help="context margin around each tile, metres")
-    ap.add_argument("--target-pts", type=float, default=2.5e6, help="auto tile size aims at this many points per tile incl. halo")
+    ap.add_argument("--target-pts", type=float, default=2.0e6, help="auto tile size aims at this many points per tile incl. halo")
     ap.add_argument("--intensity", choices=["auto", "dales", "stretch", "zero"], default="auto",
                     help="auto = official DALES formula if the file has intensity, else zero")
     ap.add_argument("--stretch-p99", type=float, default=0.5, help="stretch mode: model value given to the file's 99th percentile")
     ap.add_argument("--tag", default="", help="optional suffix for output names, e.g. _stretch, for A/B runs")
     ap.add_argument("--max-tiles", type=int, default=0, help="debug: stop after this many tiles")
+    ap.add_argument("--max-split", type=int, default=3, help="on GPU out-of-memory, split a tile in 4 up to this many times")
+    ap.add_argument("--resume", action="store_true", help="keep points already predicted in an existing output; run only the rest")
     a = ap.parse_args(argv)
 
     las_path = os.path.abspath(a.las)
@@ -236,27 +238,56 @@ def main(argv=None):
     print("[3/4] predicting tiles")
     xmin, ymin, tile, ix, iy, nx, ny = make_tiles(x, y, a.tile, a.halo, a.target_pts)
     probs = np.full((n, NUM_CLASSES), np.nan, dtype=np.float16)
+    if a.resume and os.path.exists(out_npy):
+        old = np.load(out_npy)
+        if old.shape == probs.shape:
+            probs[:] = old
+            print(f"  resume: {int((~np.isnan(old[:, 0])).sum()):,} points already predicted, only the rest is run")
     failed, done = [], 0
-    cells = [(i, j) for i in range(nx) for j in range(ny)]
-    for k, (i, j) in enumerate(cells):
-        core = np.flatnonzero((ix == i) & (iy == j))
+
+    def run_box(bx0, bx1, by0, by1, label, depth):
+        """Predict the core box [bx0,bx1) x [by0,by1) with a halo; split in 4 on GPU out-of-memory."""
+        nonlocal done
+        in_box = (x >= bx0) & (x < bx1) & (y >= by0) & (y < by1)
+        core = np.flatnonzero(in_box & np.isnan(probs[:, 0]))
         if core.size == 0:
-            continue
-        x0, y0 = xmin + i * tile - a.halo, ymin + j * tile - a.halo
-        x1, y1 = xmin + (i + 1) * tile + a.halo, ymin + (j + 1) * tile + a.halo
-        sel = np.flatnonzero((x >= x0) & (x < x1) & (y >= y0) & (y < y1))
+            return
+        sel = np.flatnonzero((x >= bx0 - a.halo) & (x < bx1 + a.halo) & (y >= by0 - a.halo) & (y < by1 + a.halo))
         ts = time.time()
         try:
             p = runner.predict(np.column_stack([x[sel], y[sel], z[sel]]), inten[sel])
-            in_core = (ix[sel] == i) & (iy[sel] == j)
-            probs[sel[in_core]] = p[in_core].astype(np.float16)
+            keep = in_box[sel]
+            probs[sel[keep]] = p[keep].astype(np.float16)
             done += 1
-            print(f"  tile {k + 1}/{len(cells)} ({i},{j}): {core.size:,} core / {sel.size:,} read, {time.time() - ts:.1f}s")
-        except Exception as exc:                      # keep going; these points stay NaN (= abstain)
-            failed.append({"tile": [i, j], "points": int(core.size), "error": repr(exc)[:300]})
-            print(f"  tile {k + 1}/{len(cells)} ({i},{j}) FAILED: {exc!r}"[:300])
+            print(f"  {label}: {int(keep.sum()):,} core / {sel.size:,} read, {time.time() - ts:.1f}s")
+        except Exception as exc:
+            oom = "out of memory" in repr(exc).lower()
+            runner.torch.cuda.empty_cache()
+            if oom and depth < a.max_split:
+                print(f"  {label}: GPU out of memory with {sel.size:,} points -> splitting in 4")
+                mx, my = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
+                for q, (qx0, qx1, qy0, qy1) in enumerate(((bx0, mx, by0, my), (mx, bx1, by0, my),
+                                                          (bx0, mx, my, by1), (mx, bx1, my, by1))):
+                    run_box(qx0, qx1, qy0, qy1, f"{label}.{q + 1}", depth + 1)
+            else:                                     # keep going; these points stay NaN (= abstain)
+                failed.append({"tile": label, "points": int(core.size), "error": repr(exc)[:300]})
+                print(f"  {label} FAILED: {exc!r}"[:300])
         finally:
             runner.torch.cuda.empty_cache()
+
+    cells = [(i, j) for i in range(nx) for j in range(ny)]
+    for k, (i, j) in enumerate(cells):
+        bx0, by0 = xmin + i * tile, ymin + j * tile
+        # the last row/column is open-ended so points exactly on the max edge are included
+        bx1 = xmin + (i + 1) * tile if i < nx - 1 else np.inf
+        by1 = ymin + (j + 1) * tile if j < ny - 1 else np.inf
+        if not np.any((ix == i) & (iy == j)):
+            continue
+        if np.isinf(bx1):
+            bx1 = float(x.max()) + 1e-3
+        if np.isinf(by1):
+            by1 = float(y.max()) + 1e-3
+        run_box(bx0, bx1, by0, by1, f"tile {k + 1}/{len(cells)} ({i},{j})", 0)
         if a.max_tiles and done >= a.max_tiles:
             break
 
