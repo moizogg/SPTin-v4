@@ -24,8 +24,10 @@ if [ ! -s "$CKPT" ]; then
 fi
 ls -la "$CKPT"
 
-# --- fast path: restore snapshot -----------------------------------------------------
-if [ -x "$ENV/bin/python" ] && [ -d "$SPT/src" ]; then
+DONE=$ENV/.sptin_setup_complete
+
+# --- fast path: already done, or restore snapshot ------------------------------------
+if [ -f "$DONE" ]; then
   echo ">> SPT env already present"; exit 0
 fi
 if [ -s "$SNAP" ]; then
@@ -35,10 +37,14 @@ if [ -s "$SNAP" ]; then
   echo ">> restored"; exit 0
 fi
 
-# --- full install --------------------------------------------------------------------
+# --- full install (each step is skipped if it already succeeded) ---------------------
+PIP="$ENV/bin/python -m pip install -q"
+if [ -x "$ENV/bin/python" ] && "$ENV/bin/python" -c "import torch, torch_geometric, torch_scatter, pgeof, pycut_pursuit, laspy" 2>/dev/null; then
+  touch "$ENV/.step_python_deps"; echo ">> python deps already installed"
+fi
+if [ ! -f "$ENV/.step_python_deps" ]; then
 [ -x "$MM" ] || curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C /content bin/micromamba
 "$MM" create -y -q -p "$ENV" -c conda-forge python=3.10 pip git
-PIP="$ENV/bin/python -m pip install -q"
 
 echo ">> torch 2.2.0 (cu121)"
 $PIP torch==2.2.0 torchvision==0.17.0 --index-url https://download.pytorch.org/whl/cu121
@@ -49,18 +55,34 @@ $PIP "numpy<2" torch_geometric==2.3.0 torchmetrics==0.11.4 pytorch-lightning pyr
      hydra-core hydra-colorlog "rich<=14.0" plyfile h5py colorhash seaborn numba plotly==5.9.0 \
      scikit-learn pandas psutil gitpython wandb torch-ransac3d pgeof pycut-pursuit pygrid-graph \
      torch-graph-components "laspy[lazrs]" pyproj matplotlib
+touch "$ENV/.step_python_deps"
+fi
 
 echo ">> superpoint_transformer @ $SPT_COMMIT"
-rm -rf "$SPT"
-git clone -q https://github.com/drprojects/superpoint_transformer.git "$SPT"
-git -C "$SPT" checkout -q "$SPT_COMMIT"
+if [ ! -d "$SPT/src" ]; then
+  git clone -q https://github.com/drprojects/superpoint_transformer.git "$SPT"
+  git -C "$SPT" checkout -q "$SPT_COMMIT"
+fi
 
-echo ">> FRNN (CUDA build, a few minutes)"
+echo ">> FRNN (CUDA build, a few minutes; log: /content/frnn_build.log)"
 export CUDA_HOME=/usr/local/cuda
+export PATH=$CUDA_HOME/bin:$PATH
 export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9"      # T4, A100, A10/RTX, L4
-git clone -q --recursive https://github.com/lxxue/FRNN.git "$SPT/src/dependencies/FRNN"
-(cd "$SPT/src/dependencies/FRNN/external/prefix_sum" && $PIP --no-build-isolation .)
-(cd "$SPT/src/dependencies/FRNN" && $PIP --no-build-isolation .)
+"$ENV/bin/python" -m pip install -q setuptools wheel ninja
+echo "   nvcc: $(nvcc --version | grep release)"
+echo "   gcc:  $(gcc --version | head -1)"
+[ -d "$SPT/src/dependencies/FRNN" ] || git clone -q --recursive https://github.com/lxxue/FRNN.git "$SPT/src/dependencies/FRNN"
+build() {   # $1 = folder; shows the real compiler error if it fails
+  if ! (cd "$1" && "$ENV/bin/python" -m pip install -v --no-build-isolation . >> /content/frnn_build.log 2>&1); then
+    echo "!! build failed in $1 -- last lines of the log:"
+    grep -iE "error|fatal|unsupported|mismatch" /content/frnn_build.log | tail -25
+    tail -15 /content/frnn_build.log
+    exit 1
+  fi
+}
+: > /content/frnn_build.log
+build "$SPT/src/dependencies/FRNN/external/prefix_sum"
+build "$SPT/src/dependencies/FRNN"
 
 echo ">> import check"
 (cd "$SPT" && "$ENV/bin/python" -c "
@@ -69,6 +91,7 @@ from src.utils import init_config; from src.transforms import instantiate_datamo
 cfg = init_config(overrides=['experiment=semantic/dales']); print('SPT config OK')
 from src.dependencies.FRNN import frnn; print('FRNN OK')")
 
+touch "$DONE"
 echo ">> saving snapshot to Drive (next sessions restore it in ~2-3 min)"
 tar -czf "$SNAP" -C /content spt_env superpoint_transformer
 ls -la "$SNAP"
