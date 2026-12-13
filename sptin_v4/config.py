@@ -40,6 +40,7 @@ PROVIDER_GROUND_MIN_FRACTION = 0.05
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
 GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
                                   # gets wrong is lost -> big flat roofs in dense towns became ground)
+GROUND_CACHE_DIR = "/content/drive/MyDrive/sptin_cache/ground"   # "" disables caching
 SMRF_WINDOW_M = 60.0              # must exceed the widest building/roof block (PDAL guidance)
 # SMRF only removes an object if it rises more than slope x window above its surroundings, so with the
 # PDAL default slope 0.15 a 3 m roof block wider than ~20 m is never removed (Multan: joined roofs stayed

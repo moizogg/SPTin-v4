@@ -32,6 +32,53 @@ def _import_v33_ground() -> tuple[Any, Any]:
         return run_ground_filtering, GroundFilterConfig
 
 
+def _cached_ground_filtering(ctx, gf_cfg, use_multi_return, compute):
+    """Run SMRF/CSF once per (file, settings); later runs (Phase 4, export_hag, ...) load the masks.
+
+    Key = file name, size, modification time, point count and every ground setting, so changing a
+    setting or the file recomputes. Stored as packed bits (~3 MB per 22 M points) in GROUND_CACHE_DIR.
+    """
+    import dataclasses
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    cache_dir = C.GROUND_CACHE_DIR
+    if not cache_dir:
+        return compute()
+    try:
+        st = os.stat(ctx.in_path)
+        key = json.dumps({"f": os.path.basename(ctx.in_path), "size": st.st_size, "mtime": int(st.st_mtime),
+                          "n": int(ctx.n), "mr": bool(use_multi_return),
+                          "cfg": dataclasses.asdict(gf_cfg) if dataclasses.is_dataclass(gf_cfg) else repr(gf_cfg)},
+                         sort_keys=True, default=str)
+    except OSError:
+        return compute()
+    h = hashlib.sha1(key.encode()).hexdigest()[:16]
+    path = os.path.join(cache_dir, f"{ctx.stem}_ground_{h}.npz")
+    if os.path.exists(path):
+        z = np.load(path)
+        logger.info("Ground: loaded cached SMRF/CSF result %s", os.path.basename(path))
+        n = int(ctx.n)
+        return SimpleNamespace(smrf_mask=np.unpackbits(z["smrf"], count=n).astype(bool),
+                               csf_mask=np.unpackbits(z["csf"], count=n).astype(bool),
+                               backend_used=str(z["backend"]))
+    res = compute()
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        n = int(ctx.n)
+        sm = getattr(res, "smrf_mask", None)
+        cm = getattr(res, "csf_mask", None)
+        sm = np.zeros(n, bool) if sm is None else np.asarray(sm, bool)
+        cm = np.zeros(n, bool) if cm is None else np.asarray(cm, bool)
+        if str(res.backend_used) == "pdal":               # never cache a fallback result
+            np.savez(path, smrf=np.packbits(sm), csf=np.packbits(cm), backend=str(res.backend_used))
+            logger.info("Ground: cached SMRF/CSF result to %s", path)
+    except Exception as exc:                               # caching must never break the run
+        logger.warning("Ground cache not written: %s", exc)
+    return res
+
+
 def estimate_terrain_slope(xyz: np.ndarray, cell_m: float = 20.0, q: float = 2.0) -> float:
     """Typical terrain slope (rise/run) of the file, robust to buildings and trees.
 
@@ -141,12 +188,12 @@ def run_ground(ctx: PipelineContext) -> None:
             smrf_scalar=float(C.SMRF_SCALAR),
             allow_fallback=True,
         )
-        gf_res = run_ground_filtering(
+        gf_res = _cached_ground_filtering(ctx, gf_cfg, use_multi_return, lambda: run_ground_filtering(
             ctx.xyz,
             return_number=ctx.return_number if use_multi_return else None,
             num_returns=ctx.number_of_returns if use_multi_return else None,
             config=gf_cfg,
-        )
+        ))
 
         backend_used = str(gf_res.backend_used)
         ctx.reports["ground_backend"] = backend_used
