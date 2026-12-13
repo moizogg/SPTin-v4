@@ -82,7 +82,7 @@ export CXX=$ENV/bin/x86_64-conda-linux-gnu-g++
 export CPATH=$ENV/include:$ENV/targets/x86_64-linux/include${CPATH:+:$CPATH}
 export LIBRARY_PATH=$ENV/lib:$ENV/targets/x86_64-linux/lib${LIBRARY_PATH:+:$LIBRARY_PATH}
 export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9"      # T4, A100, A10/RTX, L4
-"$ENV/bin/python" -m pip install -q setuptools wheel ninja
+"$ENV/bin/python" -m pip install -q "setuptools<70" wheel ninja   # FRNN setup.py needs pkg_resources
 echo "   nvcc: $("$ENV/bin/nvcc" --version | grep release)"
 echo "   gcc:  $($CC --version | head -1)"
 [ -d "$SPT/src/dependencies/FRNN" ] || git clone -q --recursive https://github.com/lxxue/FRNN.git "$SPT/src/dependencies/FRNN"
@@ -95,7 +95,7 @@ build() {   # $1 = folder; shows the real compiler error if it fails
   fi
 }
 : > /content/frnn_build.log
-build "$SPT/src/dependencies/FRNN/external/prefix_sum"
+"$ENV/bin/python" -c "import prefix_sum" 2>/dev/null && echo "   prefix_sum already built" || build "$SPT/src/dependencies/FRNN/external/prefix_sum"
 build "$SPT/src/dependencies/FRNN"
 
 echo ">> import check"
