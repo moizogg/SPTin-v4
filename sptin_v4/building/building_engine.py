@@ -1,0 +1,85 @@
+"""Building decision per candidate object: independent voters added by the log-odds fuser."""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import numpy as np
+import pandas as pd
+
+from sptin_v4 import config as C
+from sptin_v4.context import PipelineContext
+from sptin_v4.fuser import flag_uncertain, fuse, logit, ramp, weights_for
+from sptin_v4.voters.map_voter import map_score
+
+logger = logging.getLogger("sptin_v4")
+
+
+def _has(df: pd.DataFrame, col: str) -> bool:
+    return col in df and bool(np.isfinite(df[col].to_numpy(dtype=np.float64)).any())
+
+
+def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.ndarray | None]:
+    """Per-candidate log-odds score of every building voter (None = abstains)."""
+    mod = ctx.modality
+    R = C.BUILDING_RAMPS
+    a = lambda col: cands[col].to_numpy(dtype=np.float64)  # noqa: E731
+    if _has(cands, "ndvi_mean"):
+        green = ramp(a("ndvi_mean"), R["ndvi"][mod])
+    elif _has(cands, "exg_rel_mean"):
+        green = ramp(a("exg_rel_mean"), R["exg_rel"][mod])
+    else:
+        green = None
+    ribbon = np.where((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION),
+                      C.RIBBON_SCORE, 0.0).astype(np.float32)
+    return {
+        "roughness": ramp(a("rough_med"), R["roughness"][mod]),
+        "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
+        "penetration": ramp(a("pen"), R["penetration"][mod]) if mod == "airborne_lidar" else None,
+        "green": green,
+        "texture": ramp(a("texture_rel_mean"), R["texture"][mod]) if _has(cands, "texture_rel_mean") else None,
+        "min_width": ramp(a("min_width_m"), R["min_width"][mod]),
+        "ribbon": ribbon,
+        "map": map_score(a("map_frac")) if "map_inside" in ctx.rasters else None,
+        "dales": logit(a("dales_bldg")) if _has(cands, "dales_bldg") else None,
+        "flair": logit(a("flair_bldg")) if _has(cands, "flair_bldg") else None,
+        "sam3": logit(a("sam3_bldg")) if _has(cands, "sam3_bldg") else None,
+    }
+
+
+def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:
+    """Fuse building votes per candidate, write CSV reports and ``ctx.rasters["bldg_accepted"]``."""
+    lab = ctx.rasters.get("cand_label")
+    if cands is None or len(cands) == 0 or lab is None:
+        ctx.rasters["bldg_accepted"] = np.zeros(ctx.grid.shape, np.int32)
+        ctx.reports.update(n_candidates=0, n_buildings=0)
+        return cands if cands is not None else pd.DataFrame()
+    scores = building_scores(ctx, cands)
+    total, contrib = fuse(scores, weights_for(C.BUILDING_WEIGHTS, ctx.modality), C.BUILDING_PRIOR)
+    out = cands.copy()
+    for name, c in contrib.items():
+        out[f"w_{name}"] = np.round(c, 3)
+    out["total"] = np.round(total, 3)
+    out["is_building"] = total > 0
+    out["uncertain"] = flag_uncertain(total, contrib)
+    out["voters"] = ",".join(sorted(contrib))
+
+    acc_ids = out.index.to_numpy()[out["is_building"].to_numpy()]
+    lut = np.zeros(int(lab.max()) + 1, dtype=np.int32)
+    lut[acc_ids] = acc_ids
+    ctx.rasters["bldg_accepted"] = lut[lab]
+
+    out.to_csv(os.path.join(ctx.out_dir, "building_candidates.csv"))
+    unc = out[out["uncertain"]].copy()
+    unc = unc.reindex(unc["total"].abs().sort_values().index)
+    unc.to_csv(os.path.join(ctx.out_dir, "building_uncertain.csv"))
+    ctx.reports.update(
+        n_candidates=int(len(out)),
+        n_buildings=int(out["is_building"].sum()),
+        n_building_uncertain=int(out["uncertain"].sum()),
+        building_voters=sorted(contrib),
+    )
+    logger.info("Buildings: %d of %d candidates accepted (%d uncertain); voters=%s",
+                ctx.reports["n_buildings"], len(out), ctx.reports["n_building_uncertain"], sorted(contrib))
+    return out
