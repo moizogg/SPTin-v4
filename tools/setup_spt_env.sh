@@ -79,7 +79,17 @@ export CUDA_HOME=$ENV
 export PATH=$ENV/bin:$PATH
 export CC=$ENV/bin/x86_64-conda-linux-gnu-gcc
 export CXX=$ENV/bin/x86_64-conda-linux-gnu-g++
-export CPATH=$ENV/include:$ENV/targets/x86_64-linux/include${CPATH:+:$CPATH}
+# CUDA library headers torch includes (cusparse.h, cublas_v2.h, cusolverDn.h, ...) ship inside
+# the nvidia-*-cu12 pip wheels that torch already installed: add all their include folders.
+NV_INC=$(ls -d "$ENV"/lib/python3.10/site-packages/nvidia/*/include 2>/dev/null | tr '\n' ':')
+export CPATH=${NV_INC}$ENV/include:$ENV/targets/x86_64-linux/include${CPATH:+:$CPATH}
+for h in cusparse.h cublas_v2.h cusolverDn.h; do
+  if ! ls "$ENV"/lib/python3.10/site-packages/nvidia/*/include/$h >/dev/null 2>&1; then
+    echo "   $h not in pip wheels, installing CUDA 12.1 dev headers"
+    "$MM" install -y -q -p "$ENV" -c nvidia/label/cuda-12.1.1 libcusparse-dev libcublas-dev libcusolver-dev libcurand-dev
+    break
+  fi
+done
 export LIBRARY_PATH=$ENV/lib:$ENV/targets/x86_64-linux/lib${LIBRARY_PATH:+:$LIBRARY_PATH}
 export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9"      # T4, A100, A10/RTX, L4
 "$ENV/bin/python" -m pip install -q "setuptools<70" wheel ninja   # FRNN setup.py needs pkg_resources
