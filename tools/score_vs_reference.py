@@ -165,7 +165,7 @@ def picture(grids, objs, out):
 DALES_NAMES = ["ground", "veg", "car", "truck", "wire", "fence", "pole", "building"]
 
 
-def explain_missed(objs, pt_obj, xyz, hag, dales, cands, cand_min_hag=1.0, cand_min_area=6.0):
+def explain_missed(objs, pt_obj, xyz, hag, dales, cands, cand_min_hag=1.0, cand_min_area=6.0, diag=None):
     """One line per missed reference building: why our pipeline did not call it building."""
     lines = []
     for b in objs["reference_buildings"]:
@@ -198,6 +198,19 @@ def explain_missed(objs, pt_obj, xyz, hag, dales, cands, cand_min_hag=1.0, cand_
                     why.append("voted down by " + ", ".join(f"{k} {v:+.1f}" for k, v in sorted(w.items(), key=lambda t: t[1])))
             else:
                 parts.append(f"no candidate here (nearest {d.iloc[j]:.0f} m away)")
+                if diag is not None:
+                    cl = diag["cell"][m]
+                    nd = diag["ndsm"].ravel()[cl]
+                    ro = diag["rough"].ravel()[cl]
+                    ju = diag["jump"].ravel()[cl]
+                    el = nd >= float(diag["min_hag"])
+                    sm = np.nan_to_num(ro, nan=np.inf) <= float(diag["rough_max"])
+                    jo = ju < float(diag["jump_max"])
+                    parts.append(f"raster: raised {el.mean():.0%}, smooth {sm.mean():.0%} (rough median {np.nanmedian(ro):.3f}, "
+                                 f"limit {float(diag['rough_max']):.2f}), no-jump {jo.mean():.0%}, seed {(el & sm & jo).mean():.0%}")
+                    if (el & sm & jo).mean() < 0.3:
+                        why.append("not smooth enough to start a candidate (rough surface)" if sm.mean() < 0.5
+                                   else "height jumps inside it stop a candidate from starting")
                 if b["area_m2"] < cand_min_area and not why:
                     why.append(f"smaller than the {cand_min_area} m2 candidate minimum")
                 elif not why:
@@ -255,9 +268,13 @@ def main():
     if os.path.exists(cp):
         import pandas as pd
         cands = pd.read_csv(cp, index_col=0)
+    diag = None
+    dg = os.path.join(out_dir, f"diag{tag}.npz")
+    if os.path.exists(dg):
+        diag = dict(np.load(dg))
     if res["objects_missed"]:
         print("\nWHY MISSED")
-        for ln in explain_missed(objs, grids["pt_obj"], xyz, hag, dales, cands):
+        for ln in explain_missed(objs, grids["pt_obj"], xyz, hag, dales, cands, diag=diag):
             print(ln)
     for b in objs["reference_buildings"] + objs["our_false_objects"]:
         b.pop("box", None)

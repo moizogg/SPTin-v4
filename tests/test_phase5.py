@@ -103,6 +103,12 @@ def main(path):
         run_dales(ctx)
     run_flair(ctx)
     run_from_ctx(ctx)
+    R = ctx.rasters
+    np.savez(os.path.join(ctx.out_dir, f"diag{tag}.npz"), cell=ctx.cell.astype(np.int32),
+             ndsm=R["ndsm"].astype(np.float32), rough=R["rough"].astype(np.float32),
+             jump=R["jump"].astype(np.float32), cand_label=R["cand_label"].astype(np.int32),
+             rough_max=np.float32(C.CAND_SMOOTH_MAX_ROUGH[ctx.modality]),
+             min_hag=np.float32(C.CAND_MIN_HAG), jump_max=np.float32(C.CAND_SPLIT_JUMP_M))
     ctx.labels = np.zeros(ctx.n, np.uint8)
     refine_building_points(ctx)
     grid4 = (ctx.rasters["bldg_accepted"].ravel()[ctx.cell] > 0) & ~ctx.is_ground & (ctx.hag >= 0.3)
