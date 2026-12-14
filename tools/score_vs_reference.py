@@ -88,6 +88,7 @@ def score(xyz, ours, ref_cls, ref_building, cell=0.5, min_obj_m2=2.0):
     a = cell * cell
     objs = {"reference_buildings": [], "our_false_objects": []}
     lab, n = _components(g_t)
+    pt_obj = np.where(ok & truth, lab[cj, ci], 0)
     for k in range(1, n + 1):
         m = lab == k
         area = m.sum() * a
@@ -98,7 +99,7 @@ def score(xyz, ours, ref_cls, ref_building, cell=0.5, min_obj_m2=2.0):
         objs["reference_buildings"].append({
             "area_m2": round(float(area), 1), "found_share": round(float(cov), 3),
             "x": round(float(x0 + (xx.mean() + 0.5) * cell), 1), "y": round(float(y0 + (yy.mean() + 0.5) * cell), 1),
-            "box": [int(xx.min()), int(yy.min()), int(xx.max()), int(yy.max())]})
+            "box": [int(xx.min()), int(yy.min()), int(xx.max()), int(yy.max())], "obj": k})
     lab, n = _components(g_o & ~g_t)
     for k in range(1, n + 1):
         m = lab == k
@@ -115,7 +116,7 @@ def score(xyz, ours, ref_cls, ref_building, cell=0.5, min_obj_m2=2.0):
     res["objects_found_50pct"] = int(sum(b["found_share"] >= 0.5 for b in rb))
     res["objects_missed"] = int(sum(b["found_share"] < 0.5 for b in rb))
     res["our_false_objects"] = len(objs["our_false_objects"])
-    grids = {"truth": g_t, "ours": g_o, "any": g_any}
+    grids = {"truth": g_t, "ours": g_o, "any": g_any, "pt_obj": pt_obj}
     return res, objs, grids
 
 
@@ -161,6 +162,50 @@ def picture(grids, objs, out):
     plt.close(fig)
 
 
+DALES_NAMES = ["ground", "veg", "car", "truck", "wire", "fence", "pole", "building"]
+
+
+def explain_missed(objs, pt_obj, xyz, hag, dales, cands, cand_min_hag=1.0, cand_min_area=6.0):
+    """One line per missed reference building: why our pipeline did not call it building."""
+    lines = []
+    for b in objs["reference_buildings"]:
+        if "tag" not in b:
+            continue
+        m = pt_obj == b["obj"]
+        parts = [f"{b['tag']} ({b['area_m2']} m2, {int(m.sum())} pts)"]
+        why = []
+        if hag is not None:
+            h = hag[m]
+            low = float(np.mean(h < cand_min_hag))
+            parts.append(f"height above ground median {np.median(h):.2f} m, {low:.0%} below {cand_min_hag} m")
+            if low > 0.5:
+                why.append("too low: our ground filter took it, or it is under 1 m tall")
+        if dales is not None:
+            arg = np.argmax(dales[m], axis=1)
+            sh = np.bincount(arg, minlength=8) / max(len(arg), 1)
+            top = np.argsort(sh)[::-1][:3]
+            parts.append("SPT says " + ", ".join(f"{DALES_NAMES[i]} {sh[i]:.0%}" for i in top if sh[i] > 0.02))
+        if cands is not None and len(cands):
+            d = np.hypot(cands["cx"] - b["x"], cands["cy"] - b["y"])
+            j = int(np.argmin(d.values))
+            c = cands.iloc[j]
+            near = d.iloc[j] <= max(3.0, np.sqrt(b["area_m2"]))
+            if near:
+                st = c.get("status", "")
+                parts.append(f"candidate {cands.index[j]} ({c['area_m2']:.1f} m2, score {c['total']:+.2f}, {st})")
+                w = {k[2:]: c[k] for k in cands.columns if k.startswith("w_") and c[k] <= -0.75}
+                if w:
+                    why.append("voted down by " + ", ".join(f"{k} {v:+.1f}" for k, v in sorted(w.items(), key=lambda t: t[1])))
+            else:
+                parts.append(f"no candidate here (nearest {d.iloc[j]:.0f} m away)")
+                if b["area_m2"] < cand_min_area and not why:
+                    why.append(f"smaller than the {cand_min_area} m2 candidate minimum")
+                elif not why:
+                    why.append("never became a candidate (merged into something else or cut off)")
+        lines.append("  " + " | ".join(parts) + ("\n      -> " + "; ".join(why) if why else ""))
+    return lines
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("las")
@@ -169,6 +214,7 @@ def main():
     ap.add_argument("--ref-building", default="6", help="reference class codes that mean building, comma separated")
     ap.add_argument("--match-tol", type=float, default=0.05)
     ap.add_argument("--cell", type=float, default=0.5)
+    ap.add_argument("--experts-dir", default="/content/drive/MyDrive/sptin_cache/experts")
     a = ap.parse_args()
     stem = os.path.splitext(os.path.basename(a.las))[0]
     out_dir = os.path.join(OUT_ROOT, stem)
@@ -198,8 +244,24 @@ def main():
             print(f"  {b['tag']}: missed building {b['area_m2']} m2 ({b['found_share']:.0%} found) at x={b['x']} y={b['y']}")
     for b in objs["our_false_objects"]:
         print(f"  {b['tag']}: false building {b['area_m2']} m2 at x={b['x']} y={b['y']}")
+    hag = dales = cands = None
+    hp = os.path.join(a.experts_dir, f"{stem}_hag_f32.npy")
+    dp = os.path.join(a.experts_dir, f"{stem}_dales_probs_f16.npy")
+    cp = os.path.join(out_dir, "building_candidates.csv")
+    if os.path.exists(hp):
+        hag = np.load(hp, mmap_mode="r")
+    if os.path.exists(dp) and tag != "_nodales":
+        dales = np.load(dp, mmap_mode="r")
+    if os.path.exists(cp):
+        import pandas as pd
+        cands = pd.read_csv(cp, index_col=0)
+    if res["objects_missed"]:
+        print("\nWHY MISSED")
+        for ln in explain_missed(objs, grids["pt_obj"], xyz, hag, dales, cands):
+            print(ln)
     for b in objs["reference_buildings"] + objs["our_false_objects"]:
         b.pop("box", None)
+        b.pop("obj", None)
     with open(os.path.join(out_dir, f"score{tag}.json"), "w") as f:
         json.dump({"summary": res, **objs}, f, indent=1)
     print("saved", os.path.join(out_dir, f"score_overview{tag}.png"), f"and score{tag}.json")
