@@ -128,6 +128,13 @@ BUILDING_RAMPS = {
 }
 RIBBON_MAX_WIDTH_M = 2.5
 RIBBON_MIN_ELONGATION = 8.0
+RIBBON_MIN_THINNESS = 10.0       # area / width^2; real buildings in 3 test files max 3.7
+RIBBON_THIN_MAX_WIDTH_M = 4.0     # curved/looped strips are measured wider at their corners
+VEHICLE = {
+    "max_width_m": 3.0, "min_length_m": 3.5, "max_length_m": 19.0, "min_height_m": 1.3, "max_height_m": 4.5,
+    "box_score": -1.0,                 # weak: hit 1 real tiny rooftop structure in Multan
+    "dales_ramp": (0.2, 0.6, 0.0, -3.0),   # DALES car+truck share over the object -> up to -3
+}
 RIBBON_SCORE = -3.0
 BUILDING_WEIGHTS = {
     "roughness":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
@@ -148,6 +155,8 @@ BUILDING_WEIGHTS = {
     "pt_flat":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "pt_disp":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "rectilin":    {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "vehicle_box": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "vehicle_dales": {"airborne_lidar": 1.0, "uav_photogrammetry": 0.5},
 }
 # Per-file self-calibration of the noise-dependent building voters (building/calibrate.py)
 CALIB = {

@@ -1,0 +1,185 @@
+"""Fences and freestanding walls (class 20).
+
+Detector: a vectorized port of the V3.3 GOAT engine's invariants (thin, straight within a 2.25 m
+window, uniform top height, reaching the ground, open sky above / away from buildings), computed
+with FFT convolutions on the raster grid instead of a per-cell Python loop.
+
+Decision per wall segment: long and tall enough; not a building wall or parapet (roof on its side);
+not a hedge (thick + green or porous), with DALES's fence class as supporting evidence.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import numpy as np
+import pandas as pd
+from scipy import ndimage
+from scipy.signal import fftconvolve
+from skimage.morphology import skeletonize
+
+from sptin_v4 import config as C
+from sptin_v4.context import PipelineContext
+from sptin_v4.fuser import fuse, logit, weights_for
+
+logger = logging.getLogger("sptin_v4")
+
+
+def _disk(radius_cells: int) -> np.ndarray:
+    yy, xx = np.mgrid[-radius_cells:radius_cells + 1, -radius_cells:radius_cells + 1]
+    return ((xx * xx + yy * yy) <= radius_cells * radius_cells).astype(np.float64)
+
+
+def _conv(a: np.ndarray, k: np.ndarray) -> np.ndarray:
+    return fftconvolve(a, k, mode="same")
+
+
+def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
+    """Return (candidate point mask (N,), seed-cell raster) of thin, straight, ground-anchored ribbons."""
+    grid = ctx.grid
+    res = grid.res
+    hag = ctx.hag
+    cand = ((~ctx.is_ground) & (ctx.labels == 0)
+            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
+    bf = ctx.rasters.get("bldg_final")
+    if bf is not None and bf.any():
+        shield = ndimage.distance_transform_edt(bf == 0) * res <= C.FENCE_ROOF_SHIELD_M
+        cand &= ~shield.ravel()[ctx.cell]
+    ci = np.flatnonzero(cand)
+    shape = grid.shape
+    if ci.size < 30:
+        return cand, np.zeros(shape, bool)
+
+    cells = ctx.cell[ci]
+    occ = np.bincount(cells, minlength=grid.nx * grid.ny).reshape(shape) > 0
+    hmax = np.full(grid.nx * grid.ny, -np.inf)
+    hmin = np.full(grid.nx * grid.ny, np.inf)
+    np.maximum.at(hmax, cells, hag[ci])
+    np.minimum.at(hmin, cells, hag[ci])
+    hmax, hmin = hmax.reshape(shape), hmin.reshape(shape)
+    nz = ctx.feats["nz"]
+    nzs = np.bincount(cells, weights=np.nan_to_num(nz[ci], nan=0.0), minlength=grid.nx * grid.ny).reshape(shape)
+    ncnt = np.bincount(cells, minlength=grid.nx * grid.ny).reshape(shape)
+    nz_cell = np.where(ncnt > 0, nzs / np.maximum(ncnt, 1), 0.0)
+
+    r = max(1, int(round(C.FENCE_WINDOW_M / res)))
+    k = _disk(r)
+    o = occ.astype(np.float64)
+    Y, X = np.mgrid[0:shape[0], 0:shape[1]].astype(np.float64)
+    X *= res
+    Y *= res
+    n = _conv(o, k)
+    nn = np.maximum(n, 1e-9)
+    mx, my = _conv(o * X, k) / nn, _conv(o * Y, k) / nn
+    vxx = _conv(o * X * X, k) / nn - mx * mx
+    vyy = _conv(o * Y * Y, k) / nn - my * my
+    vxy = _conv(o * X * Y, k) / nn - mx * my
+    tr = vxx + vyy
+    disc = np.sqrt(np.maximum((vxx - vyy) ** 2 + 4.0 * vxy * vxy, 0.0))
+    l1 = np.maximum(0.5 * (tr + disc), 0.0)
+    l2 = np.maximum(0.5 * (tr - disc), 0.0)
+    lin = l1 / (l1 + l2 + 1e-12)
+    along = np.sqrt(12.0 * l1)
+    width = np.sqrt(12.0 * l2) + res            # occupied-cell spread + one cell of thickness
+    hm = np.where(occ, hmax, 0.0)
+    h_mean = _conv(hm, k) / nn
+    h_std = np.sqrt(np.maximum(_conv(hm * hm, k) / nn - h_mean * h_mean, 0.0))
+    base = ndimage.minimum_filter(np.where(occ, hmin, np.inf), footprint=k.astype(bool))
+    nz_mean = _conv(np.where(occ, nz_cell, 0.0), k) / nn
+
+    half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
+    seed = (occ & (n >= C.FENCE_SEED_MIN_CELLS - 0.5) & (hmax >= C.FENCE_SEED_MIN_HMAX)
+            & (base <= C.FENCE_MAX_BASE_HAG) & (h_std <= C.FENCE_MAX_TOP_STD_M)
+            & (lin >= C.FENCE_MIN_LINEARITY) & (along >= C.FENCE_SEED_MIN_ALONG_M)
+            & (width <= 2.0 * half)
+            & ~((nz_mean >= C.FENCE_CAR_MIN_NZ) & (width >= C.FENCE_CAR_MIN_WIDTH_M)))
+    rescue = max(1, int(round(C.FENCE_CORNER_RESCUE_M / res)))
+    ribbon = ndimage.binary_dilation(seed, iterations=rescue) & occ
+    return cand, ribbon
+
+
+def run_fences(ctx: PipelineContext) -> pd.DataFrame:
+    """Detect wall/fence segments, decide each, label class 20 (or 6 for building walls)."""
+    grid = ctx.grid
+    res = grid.res
+    mod = ctx.modality
+    cand, ribbon = detect_wall_ribbons(ctx)
+    segl, m = ndimage.label(ribbon, structure=np.ones((3, 3), int))
+    if m == 0:
+        ctx.reports["fence_decisions"] = {}
+        ctx.reports["n_fence_points"] = 0
+        return pd.DataFrame()
+    idx = np.arange(1, m + 1)
+    pt_seg = segl.ravel()[ctx.cell]
+    pt_seg = np.where(cand, pt_seg, 0)
+
+    skel = skeletonize(segl > 0)
+    length = ndimage.sum(skel, segl, idx) * res
+    area = np.bincount(segl.ravel(), minlength=m + 1)[1:] * res * res
+    thick = area / np.maximum(length, res)
+    height = ndimage.median(ctx.rasters["ndsm"], segl, idx)
+
+    kk = max(1, int(round(C.FENCE_SIDE_OFFSET_M / res)))
+    segmask = segl > 0
+    side = ndimage.binary_dilation(segmask, iterations=kk) & ~ndimage.binary_dilation(segmask, iterations=1)
+    _, (ri, cj) = ndimage.distance_transform_edt(~segmask, return_indices=True)
+    side_ids = np.where(side, segl[ri, cj], 0)
+    bf = ctx.rasters.get("bldg_final", np.zeros(grid.shape, np.uint8)).astype(np.float64)
+    roof_frac = np.nan_to_num(ndimage.mean(bf, side_ids, idx), nan=0.0)
+
+    def seg_mean(v: np.ndarray | None) -> np.ndarray:
+        if v is None:
+            return np.full(m, np.nan)
+        ok = (pt_seg > 0) & np.isfinite(v)
+        s = np.bincount(pt_seg[ok], weights=v[ok], minlength=m + 1)[1:]
+        c = np.bincount(pt_seg[ok], minlength=m + 1)[1:]
+        return np.where(c > 0, s / np.maximum(c, 1), np.nan)
+
+    f = ctx.feats
+    mr = seg_mean(f.get("multi_return")) if mod == "airborne_lidar" else np.full(m, np.nan)
+    if "ndvi" in f:
+        green_v, green_thr = seg_mean(f["ndvi"]), C.HEDGE_MIN_NDVI
+    elif "exg_rel" in f:
+        green_v, green_thr = seg_mean(f["exg_rel"]), C.HEDGE_MIN_EXG_REL
+    else:
+        green_v, green_thr = np.full(m, np.nan), np.inf
+    dales_f = seg_mean(ctx.probs.get("dales_fence"))
+
+    green = np.nan_to_num(green_v, nan=-np.inf) >= green_thr
+    porous = np.nan_to_num(mr, nan=0.0) >= C.HEDGE_MIN_MULTI_RETURN
+    hedge = (thick >= C.HEDGE_MIN_THICK_M) & (green | porous)
+    mesh = (thick <= C.MESH_MAX_THICK_M) & ~green
+    veto = np.where(hedge & ~mesh, C.HEDGE_VETO_SCORE, 0.0)
+    scores = {
+        "goat": np.full(m, C.FENCE_GOAT_SCORE, np.float32),
+        "dales": np.clip(logit(dales_f), C.FENCE_DALES_MIN_SCORE, C.SCORE_CLIP) if np.isfinite(dales_f).any() else None,
+        "veto": veto.astype(np.float32),
+    }
+    total, contrib = fuse(scores, weights_for(C.FENCE_WEIGHTS, mod), C.FENCE_PRIOR)
+    too_small = (length < C.FENCE_MIN_LENGTH_M) | (height < C.FENCE_MIN_HEIGHT_M)
+    bwall = ~too_small & (roof_frac >= C.FENCE_PARAPET_ROOF_FRAC)
+    is_fence = ~too_small & ~bwall & (total > 0)
+    decision = np.where(too_small, "too_small", np.where(bwall, "building_wall",
+                        np.where(is_fence, "fence", np.where(veto < 0, "hedge_veto", "rejected"))))
+
+    lab_pts = (pt_seg > 0) & (ctx.hag >= C.FENCE_POINT_MIN_HAG) & (ctx.labels == 0)
+    seg_ok = np.zeros(m + 1, bool)
+    seg_ok[1:] = is_fence
+    seg_bw = np.zeros(m + 1, bool)
+    seg_bw[1:] = bwall
+    ctx.labels[lab_pts & seg_ok[pt_seg]] = C.CLS_FENCE
+    ctx.labels[lab_pts & seg_bw[pt_seg]] = C.CLS_BUILDING
+
+    X, Y = grid.cell_centers()
+    df = pd.DataFrame({
+        "cx": ndimage.mean(X, segl, idx), "cy": ndimage.mean(Y, segl, idx),
+        "length_m": length, "area_m2": area, "thick_m": thick, "height_m": height,
+        "roof_frac": roof_frac, "mr_mean": mr, "green_mean": green_v, "dales_fence": dales_f,
+        **{f"w_{k}": v for k, v in contrib.items()}, "total": total, "decision": decision,
+    }, index=pd.Index(idx, name="seg_id"))
+    df.to_csv(os.path.join(ctx.out_dir, "fence_segments.csv"))
+    ctx.reports["fence_decisions"] = {k: int(v) for k, v in df["decision"].value_counts().items()}
+    ctx.reports["n_fence_points"] = int((ctx.labels == C.CLS_FENCE).sum())
+    logger.info("Fences: %s; %d fence points", ctx.reports["fence_decisions"], ctx.reports["n_fence_points"])
+    return df

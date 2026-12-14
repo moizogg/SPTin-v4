@@ -165,11 +165,15 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
             "min_width_m": min_width,
             "length_m": np.sqrt(12.0 * l1),
             "elongation": np.sqrt(l1 / l2),
+            # area / (widest inscribed width)^2: houses 1-4, long sheds ~7, hedge rows / walls of ANY
+            # shape (curved, L, loops) 10+
+            "thinness": (np.bincount(labels.ravel(), minlength=n + 1)[1:] * res * res) / np.maximum(min_width, res) ** 2,
             "rectilin": rectilinearity_by_label(labels, n),
             "ndvi_mean": opt("ndvi"),
             "exg_rel_mean": opt("exg_rel"),
             "texture_rel_mean": opt("texture_rel"),
             "dales_bldg": opt("dales_building"),
+            "dales_vehicle": opt("dales_vehicle"),
             "flair_bldg": opt("flair_building"),
             "map_frac": opt("map_inside") if "map_inside" in R else np.full(n, np.nan),
             "sam3_bldg": opt("sam3_building"),

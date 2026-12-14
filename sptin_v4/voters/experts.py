@@ -87,6 +87,7 @@ def run_dales(ctx: PipelineContext) -> bool:
     ctx.probs["dales_fence"] = col("fence")
     sel = ctx.hag >= C.CAND_MIN_HAG
     ctx.rasters["dales_building"] = _mean_raster(ctx, ctx.probs["dales_building"], sel)
+    ctx.rasters["dales_vehicle"] = _mean_raster(ctx, ctx.probs["dales_car"], sel)
     ctx.reports["dales_status"] = f"ok ({os.path.basename(path)}, {computed.mean():.1%} of points covered)"
     logger.info("DALES voter: %s", ctx.reports["dales_status"])
     return True

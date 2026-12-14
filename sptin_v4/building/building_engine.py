@@ -66,8 +66,18 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         # the 3D facet test supersedes the DSM one where the object has enough points
         # (the DSM version is fooled by scan gaps, e.g. the white-roof building on Ouistreham)
         planarity = np.where(pt_ok, np.nan, planarity).astype(np.float32)
-    ribbon = np.where((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION),
+    thin = a("thinness") if _has(cands, "thinness") else np.zeros(len(cands))
+    ribbon = np.where(((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION))
+                      | ((a("min_width_m") < C.RIBBON_THIN_MAX_WIDTH_M) & (thin > C.RIBBON_MIN_THINNESS)),
                       C.RIBBON_SCORE, 0.0).astype(np.float32)
+    # vehicles / trailers / containers: flat, boxy, raised -> look like small buildings to geometry.
+    # Box-size test is weak on its own (narrow garden sheds match it); DALES' car+truck classes decide.
+    V = C.VEHICLE
+    box = (a("min_width_m") <= V["max_width_m"]) & (a("length_m") >= V["min_length_m"]) \
+        & (a("length_m") <= V["max_length_m"]) & (a("height_med") >= V["min_height_m"]) \
+        & (a("height_med") <= V["max_height_m"])
+    vehicle_box = np.where(box, V["box_score"], 0.0).astype(np.float32)
+    vehicle_dales = ramp(a("dales_vehicle"), V["dales_ramp"]) if _has(cands, "dales_vehicle") else None
     votes = {
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
@@ -83,6 +93,8 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         "texture": ramp(a("texture_rel_mean"), R["texture"][mod]) if _has(cands, "texture_rel_mean") else None,
         "min_width": ramp(a("min_width_m"), R["min_width"][mod]),
         "ribbon": ribbon,
+        "vehicle_box": vehicle_box,
+        "vehicle_dales": vehicle_dales,
         "map": map_score(a("map_frac")) if "map_inside" in ctx.rasters else None,
         "dales": logit(a("dales_bldg")) if _has(cands, "dales_bldg") else None,
         "flair": logit(a("flair_bldg")) if _has(cands, "flair_bldg") else None,
