@@ -23,7 +23,16 @@ def _has(df: pd.DataFrame, col: str) -> bool:
 def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.ndarray | None]:
     """Per-candidate log-odds score of every building voter (None = abstains)."""
     mod = ctx.modality
-    R = C.BUILDING_RAMPS
+    # per-file self-calibration: thresholds of the noise-dependent geometry voters are placed between
+    # this file's own clear roofs and clear vegetation, and each voter's strength follows how well
+    # it separates them here (sptin_v4/building/calibrate.py)
+    over, strength = {}, {}
+    if C.CALIB.get("enabled", True):
+        from sptin_v4.building.calibrate import calibrate_ramps
+
+        over, strength, rep = calibrate_ramps(cands, mod)
+        ctx.reports["building_calibration"] = rep
+    R = {k: ({mod: over[k]} if k in over else v) for k, v in C.BUILDING_RAMPS.items()}
     a = lambda col: cands[col].to_numpy(dtype=np.float64)  # noqa: E731
     if _has(cands, "ndvi_mean"):
         green = ramp(a("ndvi_mean"), R["ndvi"][mod])
@@ -40,7 +49,7 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         planarity = np.where(pt_ok, np.nan, planarity).astype(np.float32)
     ribbon = np.where((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION),
                       C.RIBBON_SCORE, 0.0).astype(np.float32)
-    return {
+    votes = {
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
         "planarity": planarity,
@@ -57,6 +66,10 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         "flair": logit(a("flair_bldg")) if _has(cands, "flair_bldg") else None,
         "sam3": logit(a("sam3_bldg")) if _has(cands, "sam3_bldg") else None,
     }
+    for name, f in strength.items():
+        if votes.get(name) is not None:
+            votes[name] = (votes[name] * f).astype(np.float32)
+    return votes
 
 
 def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:

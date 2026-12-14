@@ -146,6 +146,20 @@ BUILDING_WEIGHTS = {
     "pt_disp":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "rectilin":    {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
 }
+# Per-file self-calibration of the noise-dependent building voters (building/calibrate.py)
+CALIB = {
+    "enabled": True,
+    # roof anchors: clearly roofs by colour, size, outline and height
+    "roof_max_exg": 1.5, "roof_min_area": 40.0, "roof_min_rectilin": 0.55, "roof_min_height": 2.5,
+    # vegetation anchors: clearly green blobs
+    "veg_min_exg": 6.0, "veg_max_rectilin": 0.5,
+    "dales_roof_min": 0.5, "dales_veg_max": 0.3,   # when DALES exists it must not contradict an anchor
+    "min_anchors": 4,
+    "roof_quantile": 80,         # this file's clear roofs up to their 80th percentile must score fully as roofs
+    "full_strength_sep": 2.0,    # voter at full strength when they are >= 2 spreads apart
+    "min_strength": 0.25,
+}
+
 # 3-way decision on the fused total (IGN-style): confirmed / refuted / uncertain.
 # "unknown" = little evidence either way (sum of |votes| small); "contested" = strong votes that cancel.
 DECIDE_CONFIRM = 1.5
