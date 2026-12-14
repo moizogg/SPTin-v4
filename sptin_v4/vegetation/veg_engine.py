@@ -94,6 +94,35 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
                 sorted(contrib), int(t.sum()), 100.0 * float(np.mean(total[t] > 0)) if t.any() else 0.0)
 
 
+def pole_columns(ctx: PipelineContext) -> np.ndarray:
+    """Points of pylon / mast bodies under an SPT pole top (bool, length N). Empty without SPT."""
+    out = np.zeros(ctx.n, bool)
+    pp = ctx.probs.get("dales_pole")
+    if pp is None:
+        return out
+    top = np.nan_to_num(pp, nan=0.0) > 0.5
+    if not top.any():
+        return out
+    H, W = ctx.grid.shape
+    cnt = np.bincount(ctx.cell[top], minlength=H * W).reshape(H, W)
+    foot = cnt >= C.POLE_TOP_MIN_PTS
+    if not foot.any():
+        return out
+    k = max(1, int(round(C.POLE_COLUMN_GROW_M / ctx.grid.res)))
+    foot = ndimage.binary_dilation(foot, iterations=k)
+    foot = ndimage.binary_fill_holes(foot)
+    under = foot.ravel()[ctx.cell] & (ctx.hag >= C.POLE_COLUMN_MIN_HAG) & ~ctx.is_ground
+    f = ctx.feats
+    green = np.zeros(ctx.n, bool)
+    if "ndvi" in f:
+        green |= np.nan_to_num(f["ndvi"], nan=-1.0) > C.POLE_GREEN_NDVI
+    if "exg_rel" in f:
+        green |= np.nan_to_num(f["exg_rel"], nan=-1e9) > C.POLE_GREEN_EXG
+    out = under & ~green
+    ctx.reports["pole_column_points"] = int(out.sum())
+    return out
+
+
 def finalize_vegetation(ctx: PipelineContext) -> None:
     """Assign 3/4/5 (plants, by HAG) or 1 (everything else) to every undecided non-ground point."""
     rem = (~ctx.is_ground) & (ctx.labels == 0)
@@ -106,3 +135,7 @@ def finalize_vegetation(ctx: PipelineContext) -> None:
     ctx.labels[veg & (hag < C.VEG_LOW_MAX_HAG)] = C.CLS_LOW_VEG
     ctx.labels[veg & (hag >= C.VEG_LOW_MAX_HAG) & (hag < C.VEG_MED_MAX_HAG)] = C.CLS_MED_VEG
     ctx.labels[veg & (hag >= C.VEG_MED_MAX_HAG)] = C.CLS_HIGH_VEG
+    pc = pole_columns(ctx) & np.isin(ctx.labels, (C.CLS_LOW_VEG, C.CLS_MED_VEG, C.CLS_HIGH_VEG)) & rem
+    ctx.labels[pc] = C.CLS_UNCLASSIFIED
+    if pc.any():
+        logger.info("Pylon/mast bodies under SPT pole tops: %d vegetation points -> class 1", int(pc.sum()))

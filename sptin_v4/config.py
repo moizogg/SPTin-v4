@@ -287,6 +287,14 @@ VEG_WEIGHTS = {
     "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},   # SPT pole/wire: pylons, masts are not plants
 }
 VEG_PRIOR = 1.0
+# Pylon / mast bodies: SPT finds the pole top but calls the lattice body "vegetation". Points under a
+# pole top (its footprint grown by POLE_COLUMN_GROW_M), at least POLE_COLUMN_MIN_HAG up and not green,
+# are the structure -> class 1.
+POLE_TOP_MIN_PTS = 5              # SPT pole points (p > 0.5) a cell needs to count as a pole top
+POLE_COLUMN_GROW_M = 1.0
+POLE_COLUMN_MIN_HAG = 1.0
+POLE_GREEN_EXG = 1.9              # exg_rel above this (or ndvi above POLE_GREEN_NDVI) = green, never flipped
+POLE_GREEN_NDVI = 0.15
 CAR_MIN_HAG = 0.8
 CAR_MAX_HAG = 3.5
 CAR_MIN_LEN_M = 2.5
