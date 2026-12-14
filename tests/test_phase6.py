@@ -80,6 +80,7 @@ def run_phase6(ctx):
     share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6)}
     print("phase 6: voters", ctx.reports.get("veg_voters"), "| car-shaped objects", ctx.reports.get("n_car_like"),
           "| pylon/mast body points", ctx.reports.get("pole_column_points", 0))
+    print("vegetation objects:", ctx.reports.get("veg_objects"))
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if "dales_struct" in ctx.probs:
         ps = np.nan_to_num(ctx.probs["dales_struct"], nan=0.0)

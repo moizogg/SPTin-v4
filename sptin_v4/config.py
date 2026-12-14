@@ -287,6 +287,10 @@ VEG_WEIGHTS = {
     "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},   # SPT pole/wire: pylons, masts are not plants
 }
 VEG_PRIOR = 1.0
+VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
+VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
+VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
+VEG_OBJ_SMOOTH_M = 3.0            # larger objects: plant-vote share over this window, per cell
 # Pylon / mast bodies: SPT finds the pole top but calls the lattice body "vegetation". Points under a
 # pole top (its footprint grown by POLE_COLUMN_GROW_M), at least POLE_COLUMN_MIN_HAG up and not green,
 # are the structure -> class 1.

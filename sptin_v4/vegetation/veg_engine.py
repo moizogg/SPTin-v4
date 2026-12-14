@@ -123,15 +123,71 @@ def pole_columns(ctx: PipelineContext) -> np.ndarray:
     return out
 
 
+def decide_veg_objects(ctx: PipelineContext, tgt: np.ndarray, vt: np.ndarray) -> np.ndarray:
+    """Plant (True) / not plant decision for the ``tgt`` points, made per object instead of per point.
+
+    Raised points (HAG >= VEG_OBJ_MIN_HAG) are grouped into objects by connected top-view cells.
+    Objects up to VEG_OBJ_WHOLE_MAX_M2 get one answer from the median vote of their raised points (a
+    tree is all plant, a car all class 1). Larger objects (woods, hedge networks) are decided per
+    cell from the share of plant votes in a VEG_OBJ_SMOOTH_M window, which removes speckle without
+    letting one wood swallow a car park next to it. Low points in an object's cells follow it; low
+    points elsewhere keep their own vote.
+    """
+    res = ctx.grid.res
+    H, W = ctx.grid.shape
+    point_veg = vt > 0
+    out = point_veg & tgt
+    raised = tgt & (ctx.hag >= C.VEG_OBJ_MIN_HAG)
+    if not raised.any():
+        return out
+    occ = np.zeros(H * W, bool)
+    occ[ctx.cell[raised]] = True
+    lab, n = ndimage.label(occ.reshape(H, W), structure=np.ones((3, 3), int))
+    if n == 0:
+        return out
+    lab_f = lab.ravel()
+    obj = np.where(tgt, lab_f[ctx.cell], 0)
+    # object median vote over its raised points
+    r_idx = np.flatnonzero(raised)
+    r_obj = obj[r_idx]
+    order = np.argsort(r_obj, kind="stable")
+    so, sv = r_obj[order], vt[r_idx][order]
+    starts = np.searchsorted(so, np.arange(1, n + 1))
+    ends = np.searchsorted(so, np.arange(1, n + 1), side="right")
+    med = np.array([np.median(sv[a:b]) if b > a else np.nan for a, b in zip(starts, ends)])
+    area = np.bincount(lab_f, minlength=n + 1)[1:] * res * res
+    whole = area <= C.VEG_OBJ_WHOLE_MAX_M2
+    # large objects: smoothed share of plant votes per cell
+    big_cells = np.isin(lab, np.flatnonzero(~whole) + 1)
+    if big_cells.any():
+        votes = np.bincount(ctx.cell[raised], weights=point_veg[raised].astype(np.float64), minlength=H * W)
+        cnt = np.bincount(ctx.cell[raised], minlength=H * W).astype(np.float64)
+        w = max(3, int(round(C.VEG_OBJ_SMOOTH_M / res)) | 1)
+        sv_ = ndimage.uniform_filter(np.where(big_cells.ravel(), votes, 0.0).reshape(H, W), size=w)
+        sc_ = ndimage.uniform_filter(np.where(big_cells.ravel(), cnt, 0.0).reshape(H, W), size=w)
+        cell_veg = (sv_ > 0.5 * sc_) & (sc_ > 0)
+    else:
+        cell_veg = np.zeros((H, W), bool)
+    in_obj = obj > 0
+    o = obj[in_obj] - 1
+    dec = np.where(whole[o], med[o] > 0, cell_veg.ravel()[ctx.cell[in_obj]])
+    out[in_obj] = dec
+    ctx.reports["veg_objects"] = {"objects": int(n), "whole": int(whole.sum()), "large": int((~whole).sum()),
+                                  "points_changed": int((out[tgt] != point_veg[tgt]).sum())}
+    logger.info("Vegetation objects: %s", ctx.reports["veg_objects"])
+    return out
+
+
 def finalize_vegetation(ctx: PipelineContext) -> None:
     """Assign 3/4/5 (plants, by HAG) or 1 (everything else) to every undecided non-ground point."""
     rem = (~ctx.is_ground) & (ctx.labels == 0)
     hag = ctx.hag
     vt = np.nan_to_num(ctx.feats.get("veg_total", np.full(ctx.n, np.nan)), nan=-1.0)
     noise = rem & (hag < C.NOISE_LOW_HAG)
-    veg = rem & ~noise & (vt > 0)
+    tgt = rem & ~noise
+    veg = decide_veg_objects(ctx, tgt, vt) if C.VEG_OBJECTS_ENABLED else tgt & (vt > 0)
     ctx.labels[noise] = C.CLS_UNCLASSIFIED
-    ctx.labels[rem & ~noise & ~veg] = C.CLS_UNCLASSIFIED
+    ctx.labels[tgt & ~veg] = C.CLS_UNCLASSIFIED
     ctx.labels[veg & (hag < C.VEG_LOW_MAX_HAG)] = C.CLS_LOW_VEG
     ctx.labels[veg & (hag >= C.VEG_LOW_MAX_HAG) & (hag < C.VEG_MED_MAX_HAG)] = C.CLS_MED_VEG
     ctx.labels[veg & (hag >= C.VEG_MED_MAX_HAG)] = C.CLS_HIGH_VEG
