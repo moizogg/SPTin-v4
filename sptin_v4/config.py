@@ -133,6 +133,9 @@ RIBBON_THIN_MAX_WIDTH_M = 4.0     # curved/looped strips are measured wider at t
 EDGE_FRAC_DIST_M = 1.5            # edge_frac = share of an object within 1.5 m of its own outline
 RIBBON_EDGE_FRAC = 0.92           # strips 0.91-0.99; real buildings >= 60 m2 max 0.85 (3 test files)
 RIBBON_EDGE_MIN_AREA_M2 = 60.0    # small houses are mostly "edge" too
+RIBBON_EDGE_MIN_EXG = 2.0         # ... and the strip must look like a hedge (green or rough) or a wall top (thin)
+RIBBON_EDGE_MIN_ROUGH = 0.04
+RIBBON_EDGE_THIN_WIDTH_M = 1.5
 VEHICLE = {
     "max_width_m": 3.3, "min_length_m": 3.5, "max_length_m": 19.0, "min_height_m": 1.3, "max_height_m": 4.5,
     "box_score": -1.0,                 # weak: hit 1 real tiny rooftop structure in Multan
@@ -190,6 +193,7 @@ SMOOTH_GROUP_MAX = 2.5               # dev truth: 2.5 fixes a green bush, no rea
 SEE_THROUGH_DEPTH_M = 2.0
 SEE_THROUGH_MIN = 0.04            # Ouistreham LiDAR 0.11, Multan drone 0.012
 SOLID_SURFACE_PT_FLAT_FACTOR = 0.3
+MULTI_RETURN_MIN_SHARE = 0.01     # > 1 % of points with several returns -> LiDAR, never "solid-surface"
 
 # 3-way decision on the fused total (IGN-style): confirmed / refuted / uncertain.
 # "unknown" = little evidence either way (sum of |votes| small); "contested" = strong votes that cancel.

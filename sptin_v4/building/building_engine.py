@@ -70,7 +70,13 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     ribbon = np.where(((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION))
                       | ((a("min_width_m") < C.RIBBON_THIN_MAX_WIDTH_M) & (thin > C.RIBBON_MIN_THINNESS))
                       | ((a("area_m2") >= C.RIBBON_EDGE_MIN_AREA_M2)
-                         & ((a("edge_frac") if _has(cands, "edge_frac") else np.zeros(len(cands))) >= C.RIBBON_EDGE_FRAC)),
+                         & ((a("edge_frac") if _has(cands, "edge_frac") else np.zeros(len(cands))) >= C.RIBBON_EDGE_FRAC)
+                         # a narrow LONG building (3 m x 25 m) is also ~100 % "edge": only green or rough
+                         # strips (hedges) or very thin ones (wall tops) count as strips here
+                         & ((np.nan_to_num(a("exg_rel_mean") if _has(cands, "exg_rel_mean") else np.zeros(len(cands)))
+                             >= C.RIBBON_EDGE_MIN_EXG)
+                            | (np.nan_to_num(a("rough_med")) >= C.RIBBON_EDGE_MIN_ROUGH)
+                            | (a("min_width_m") < C.RIBBON_EDGE_THIN_WIDTH_M))),
                       C.RIBBON_SCORE, 0.0).astype(np.float32)
     # vehicles / trailers / containers: flat, boxy, raised -> look like small buildings to geometry.
     # Box-size test is weak on its own (narrow garden sheds match it); DALES' car+truck classes decide.
@@ -121,7 +127,10 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     # Data that cannot see into vegetation (drone photogrammetry, whatever its label): trees come out
     # as solid, smooth skins, so "laser did not get through" and "flat facets" do not mean roof there.
     st = see_through_fraction(ctx)
-    if st < C.SEE_THROUGH_MIN:
+    nr = getattr(ctx, "number_of_returns", None)
+    multi = nr is not None and float(np.mean(np.asarray(nr) > 1)) > C.MULTI_RETURN_MIN_SHARE
+    ctx.reports["multi_return_share_gt1"] = None if nr is None else round(float(np.mean(np.asarray(nr) > 1)), 4)
+    if st < C.SEE_THROUGH_MIN and not multi:   # multi-return data is LiDAR even in a treeless city
         votes["penetration"] = None
         if votes.get("pt_flat") is not None:
             votes["pt_flat"] = (votes["pt_flat"] * C.SOLID_SURFACE_PT_FLAT_FACTOR).astype(np.float32)
