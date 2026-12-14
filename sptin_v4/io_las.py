@@ -256,4 +256,7 @@ def read_las(path: str) -> PipelineContext:
         rgb is not None,
         nir is not None,
     )
+    from sptin_v4.data_check import enforce_aerial
+
+    enforce_aerial(ctx)
     return ctx

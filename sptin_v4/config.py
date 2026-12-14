@@ -37,6 +37,10 @@ NOISE_LOW_HAG = -0.5         # non-ground points below this HAG become class 1
 # ---------- ground ----------
 USE_PROVIDER_GROUND = True
 PROVIDER_GROUND_MIN_FRACTION = 0.05
+# Aerial-data check (data_check.py): handheld / terrestrial / indoor scans are refused unless allowed
+ALLOW_GROUND_BASED = False
+AERIAL_CHECK = {"max_density": 1500.0, "layer_gap_m": 1.5, "layer_min_density": 300.0,
+                "max_multilayer_share": 0.25}
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
 GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
                                   # gets wrong is lost -> big flat roofs in dense towns became ground)
