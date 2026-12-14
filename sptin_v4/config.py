@@ -223,6 +223,28 @@ UNCERTAIN_ABS_TOTAL = 1.0
 CONFLICT_SCORE = 1.5
 
 # ---------- building edge refinement ----------
+# Phase 5: per-point building edges (building/edge_refine.py)
+PHASE5 = {
+    "hole_max_m2": 6.0,          # fill roof holes up to this (skylights, scan gaps) -- never courtyards
+    "zone_out_m": 1.0,           # points considered up to 1 m outside the roof outline
+    "min_hag_m": 0.3,            # below this a point is ground / ground flare
+    "roof_min_hag_m": 1.0,       # points used to build the roof surface
+    "roof_cell_quantile": 0.75,  # per-cell roof height = 75th pct of the lower layer (median sank at edges)
+    "roof_smooth_m": 0.75,       # median window for the roof surface (1.25 m cut off pitched-roof ridges)
+    "noise_interior_m": 1.0,     # roof noise measured >= 1 m inside the outline
+    "roof_tol_min_m": 0.15,      # physical floor (tiles, corrugated metal, solar racks)
+    "roof_tol_sigmas": 4.5,      # tolerance = max(floor, 4.5 x sigma_roof)
+    "eave_out_m": 0.6,           # roof-height points up to 0.6 m outside the outline: eaves / gutters
+    "green_exg": 6.0,            # exg_rel >= 6: vegetation colour
+    "canopy_min_hag_m": 2.0,     # tree canopy outside the roof
+    "branch_reach_m": 1.0,       # an above-roof blob within 1 m of outside canopy "reaches" it
+    "branch_exg": 2.0, "branch_rough": 0.05, "branch_vote_share": 0.5,
+    "branch_min_rise_m": 0.8,    # roughness only marks a blob as branch if it rises >= 0.8 m (ridges: 0.2-0.5)
+    "branch_green_share": 0.6,   # clearly green above-roof blob = vegetation even if it reaches nothing
+    "wall_in_m": 1.0, "wall_out_m": 0.2,   # wall corridor: 1 m inside to 0.2 m outside the roof edge
+    "wall_min_hag_m": 0.3, "wall_max_nz": 0.6,
+    "skin_out_m": 1.0, "skin_min_hag_m": 0.4,   # drone sloped wall skins
+}
 EDGE_RING_M = 1.0
 ROOF_TOL_M = {"airborne_lidar": 0.30, "uav_photogrammetry": 0.40}
 OVERHANG_ABOVE_M = 0.5
