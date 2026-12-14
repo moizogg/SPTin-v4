@@ -178,6 +178,12 @@ def refine_building_points(ctx: PipelineContext) -> None:
         touches[tcells] = True
         branch_c = veg_c & touches | (np.bincount(ids, weights=green[sel].astype(float), minlength=n_c) / cnt_c
                                       >= P["branch_green_share"])
+        # air gap below: a tank / stair room stands ON the roof; a blob whose lowest point floats well above
+        # the roof (branch tips, wires, birds) is not part of the building
+        base = np.full(n_c, np.inf)
+        np.minimum.at(base, ids, dz[sel])
+        floating = base > tol + P["float_gap_m"]
+        branch_c = branch_c | floating
         branch_c[0] = False
         keep_above[np.flatnonzero(sel)] = ~branch_c[ids]
         n_branch_blobs, n_struct_blobs = int(branch_c[1:].sum()), int((~branch_c[1:]).sum())

@@ -239,7 +239,8 @@ PHASE5 = {
     "canopy_min_hag_m": 2.0,     # tree canopy outside the roof
     "branch_reach_m": 1.0,       # an above-roof blob within 1 m of outside canopy "reaches" it
     "branch_exg": 2.0, "branch_rough": 0.05, "branch_vote_share": 0.5,
-    "branch_min_rise_m": 0.8,    # roughness only marks a blob as branch if it rises >= 0.8 m (ridges: 0.2-0.5)
+    "branch_min_rise_m": 0.8,
+    "float_gap_m": 0.5,          # above-roof blob whose lowest point is > tol + 0.5 m above the roof: floating    # roughness only marks a blob as branch if it rises >= 0.8 m (ridges: 0.2-0.5)
     "branch_green_share": 0.6,   # clearly green above-roof blob = vegetation even if it reaches nothing
     "wall_in_m": 1.0, "wall_out_m": 0.2,   # wall corridor: 1 m inside to 0.2 m outside the roof edge
     "wall_min_hag_m": 0.3, "wall_max_nz": 0.6,
