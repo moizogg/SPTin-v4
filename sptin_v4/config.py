@@ -163,6 +163,11 @@ CALIB = {
     "min_strength": 0.25,
 }
 
+# Outline right-angledness only counts on objects big enough to have a real outline (in grid cells):
+# vote x0 below MIN side cells, full strength at MIN + FULL side cells (side = sqrt(area) / cell size)
+RECTILIN_MIN_SIDE_CELLS = 4.0
+RECTILIN_FULL_SIDE_CELLS = 8.0
+
 # Does the data see INTO vegetation? (measured per file, building_engine.see_through_fraction)
 SEE_THROUGH_DEPTH_M = 2.0
 SEE_THROUGH_MIN = 0.04            # Ouistreham LiDAR 0.11, Multan drone 0.012

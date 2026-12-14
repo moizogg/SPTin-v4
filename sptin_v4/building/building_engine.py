@@ -72,7 +72,10 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
         "planarity": planarity,
-        "rectilin": ramp(a("rectilin"), R["rectilin"][mod]) if _has(cands, "rectilin") else None,
+        # an outline of a few cells always looks boxy: scale the vote by how many cells the perimeter has
+        "rectilin": (ramp(a("rectilin"), R["rectilin"][mod]) * np.clip(
+            (np.sqrt(a("area_m2")) / ctx.grid.res - C.RECTILIN_MIN_SIDE_CELLS) / C.RECTILIN_FULL_SIDE_CELLS, 0, 1)
+        ).astype(np.float32) if _has(cands, "rectilin") else None,
         "pt_flat": ramp(a("pt_planar_frac"), R["pt_flat"][mod]) if has_pt else None,
         "pt_disp": ramp(a("pt_normal_disp"), R["pt_disp"][mod]) if _has(cands, "pt_normal_disp") else None,
         "penetration": ramp(a("pen"), R["penetration"][mod]) if mod == "airborne_lidar" else None,
