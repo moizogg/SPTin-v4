@@ -160,6 +160,11 @@ CALIB = {
     "min_strength": 0.25,
 }
 
+# Does the data see INTO vegetation? (measured per file, building_engine.see_through_fraction)
+SEE_THROUGH_DEPTH_M = 2.0
+SEE_THROUGH_MIN = 0.04            # Ouistreham LiDAR 0.11, Multan drone 0.012
+SOLID_SURFACE_PT_FLAT_FACTOR = 0.3
+
 # 3-way decision on the fused total (IGN-style): confirmed / refuted / uncertain.
 # "unknown" = little evidence either way (sum of |votes| small); "contested" = strong votes that cancel.
 DECIDE_CONFIRM = 1.5

@@ -20,6 +20,25 @@ def _has(df: pd.DataFrame, col: str) -> bool:
     return col in df and bool(np.isfinite(df[col].to_numpy(dtype=np.float64)).any())
 
 
+def see_through_fraction(ctx: PipelineContext) -> float:
+    """Share of raised points (HAG >= 1.5 m) lying more than 2 m below the top surface of their cell.
+
+    Measures from the data whether the sensor sees INTO vegetation, independent of the file's type
+    label: Ouistreham LiDAR 0.11, Multan drone photogrammetry 0.012 (drone data only has the outer skin,
+    so trees look solid and smooth there).
+    """
+    if "see_through_frac" in ctx.reports:
+        return float(ctx.reports["see_through_frac"])
+    up = (~ctx.is_ground) & (ctx.hag >= 1.5)
+    if not np.any(up):
+        f = 0.0
+    else:
+        top = ctx.rasters["dsm"].ravel()[ctx.cell[up]]
+        f = float(np.mean(ctx.xyz[up, 2] < top - C.SEE_THROUGH_DEPTH_M))
+    ctx.reports["see_through_frac"] = round(f, 4)
+    return f
+
+
 def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.ndarray | None]:
     """Per-candidate log-odds score of every building voter (None = abstains)."""
     mod = ctx.modality
@@ -69,6 +88,15 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     for name, f in strength.items():
         if votes.get(name) is not None:
             votes[name] = (votes[name] * f).astype(np.float32)
+    # Data that cannot see into vegetation (drone photogrammetry, whatever its label): trees come out
+    # as solid, smooth skins, so "laser did not get through" and "flat facets" do not mean roof there.
+    st = see_through_fraction(ctx)
+    if st < C.SEE_THROUGH_MIN:
+        votes["penetration"] = None
+        if votes.get("pt_flat") is not None:
+            votes["pt_flat"] = (votes["pt_flat"] * C.SOLID_SURFACE_PT_FLAT_FACTOR).astype(np.float32)
+        logger.info("Solid-surface data (see-through %.3f < %.2f): penetration off, facet flatness x%.1f",
+                    st, C.SEE_THROUGH_MIN, C.SOLID_SURFACE_PT_FLAT_FACTOR)
     return votes
 
 
