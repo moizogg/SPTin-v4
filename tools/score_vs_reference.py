@@ -173,6 +173,7 @@ def main():
     stem = os.path.splitext(os.path.basename(a.las))[0]
     out_dir = os.path.join(OUT_ROOT, stem)
     mask_path = a.mask or os.path.join(out_dir, "building_mask.npy")
+    tag = os.path.splitext(os.path.basename(mask_path))[0].replace("building_mask", "")
 
     xyz, _ = read_xyz_class(a.las)
     ours = np.unpackbits(np.load(mask_path))[: len(xyz)].astype(bool)
@@ -184,7 +185,7 @@ def main():
     print("matching:", how)
     ref_b = {int(s) for s in a.ref_building.split(",")}
     res, objs, grids = score(xyz, ours, ref_on_ours, ref_b, cell=a.cell)
-    picture(grids, objs, os.path.join(out_dir, "score_overview.png"))
+    picture(grids, objs, os.path.join(out_dir, f"score_overview{tag}.png"))
 
     print(f"\nPOINTS  precision {res['precision']:.1%} (of our building points, share that is building)")
     print(f"        recall    {res['recall']:.1%} (of true building points, share we found)")
@@ -199,9 +200,9 @@ def main():
         print(f"  {b['tag']}: false building {b['area_m2']} m2 at x={b['x']} y={b['y']}")
     for b in objs["reference_buildings"] + objs["our_false_objects"]:
         b.pop("box", None)
-    with open(os.path.join(out_dir, "score.json"), "w") as f:
+    with open(os.path.join(out_dir, f"score{tag}.json"), "w") as f:
         json.dump({"summary": res, **objs}, f, indent=1)
-    print("saved", os.path.join(out_dir, "score_overview.png"), "and score.json")
+    print("saved", os.path.join(out_dir, f"score_overview{tag}.png"), f"and score{tag}.json")
 
 
 if __name__ == "__main__":

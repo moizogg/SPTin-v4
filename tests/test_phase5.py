@@ -95,7 +95,12 @@ def main(path):
     compute_point_features(ctx)
     build_rasters(ctx)
     build_map_rasters(ctx)
-    run_dales(ctx)
+    tag = ""
+    if os.environ.get("NO_DALES"):
+        tag = "_nodales"
+        print("NO_DALES set: DALES voter switched off for this run (outputs end in _nodales)")
+    else:
+        run_dales(ctx)
     run_flair(ctx)
     run_from_ctx(ctx)
     ctx.labels = np.zeros(ctx.n, np.uint8)
@@ -105,11 +110,11 @@ def main(path):
     print(f"phase 4 grid points {int(grid4.sum()):,} -> phase 5 building points {int(b5.sum()):,} "
           f"({np.mean(b5[grid4]):.1%} of grid points kept, {int((b5 & ~grid4).sum()):,} added outside the grid)")
     print("phase 5:", ctx.reports["phase5"])
-    np.save(os.path.join(ctx.out_dir, "building_mask.npy"), np.packbits(b5))
-    print("saved building_mask.npy (packed bits, one per point, file order) for tools.score_vs_reference")
-    overview(ctx, os.path.join(ctx.out_dir, "phase5_overview.png"))
-    profiles(ctx, os.path.join(ctx.out_dir, "phase5_profiles.png"))
-    print("saved", os.path.join(ctx.out_dir, "phase5_overview.png"), "and phase5_profiles.png")
+    np.save(os.path.join(ctx.out_dir, f"building_mask{tag}.npy"), np.packbits(b5))
+    print(f"saved building_mask{tag}.npy (packed bits, one per point, file order) for tools.score_vs_reference")
+    overview(ctx, os.path.join(ctx.out_dir, f"phase5_overview{tag}.png"))
+    profiles(ctx, os.path.join(ctx.out_dir, f"phase5_profiles{tag}.png"))
+    print("saved", os.path.join(ctx.out_dir, f"phase5_overview{tag}.png"), f"and phase5_profiles{tag}.png")
     print("PHASE 5 PASS")
 
 
