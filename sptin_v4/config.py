@@ -134,7 +134,7 @@ EDGE_FRAC_DIST_M = 1.5            # edge_frac = share of an object within 1.5 m 
 RIBBON_EDGE_FRAC = 0.92           # strips 0.91-0.99; real buildings >= 60 m2 max 0.85 (3 test files)
 RIBBON_EDGE_MIN_AREA_M2 = 60.0    # small houses are mostly "edge" too
 VEHICLE = {
-    "max_width_m": 3.0, "min_length_m": 3.5, "max_length_m": 19.0, "min_height_m": 1.3, "max_height_m": 4.5,
+    "max_width_m": 3.3, "min_length_m": 3.5, "max_length_m": 19.0, "min_height_m": 1.3, "max_height_m": 4.5,
     "box_score": -1.0,                 # weak: hit 1 real tiny rooftop structure in Multan
     "long_min_length_m": 6.0,          # <= 3 m wide and >= 6 m long: trailers, containers, caravans
     "long_box_score": -3.0,            # no real building in the 3 test files has this shape
@@ -181,6 +181,10 @@ CALIB = {
 # vote x0 below MIN side cells, full strength at MIN + FULL side cells (side = sqrt(area) / cell size)
 RECTILIN_MIN_SIDE_CELLS = 4.0
 RECTILIN_FULL_SIDE_CELLS = 8.0
+
+# Correlated "smooth flat top" voters: their combined POSITIVE vote is capped (building_engine)
+SMOOTH_GROUP = ("roughness", "planarity", "pt_flat", "pt_disp")
+SMOOTH_GROUP_MAX = 2.5               # dev truth: 2.5 fixes a green bush, no real building lost; full Ouistreham: 5 non-buildings rejected
 
 # Does the data see INTO vegetation? (measured per file, building_engine.see_through_fraction)
 SEE_THROUGH_DEPTH_M = 2.0

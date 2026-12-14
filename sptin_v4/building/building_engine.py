@@ -106,6 +106,18 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     for name, f in strength.items():
         if votes.get(name) is not None:
             votes[name] = (votes[name] * f).astype(np.float32)
+    # Correlated voters: roughness, DSM planarity, facet flatness and normal dispersion all measure "is the
+    # top smooth and flat". A trailer or container collects that one fact four times (+6.5) and drowns
+    # DALES' "vehicle" or the box-shape vote. Smoothness proves "not vegetation", not "building": cap the
+    # group's POSITIVE total; negative evidence (rough foliage) stays uncapped.
+    grp = [g for g in C.SMOOTH_GROUP if votes.get(g) is not None]
+    if grp and C.SMOOTH_GROUP_MAX is not None:
+        tot = np.zeros(len(cands), np.float64)
+        for g in grp:
+            tot += np.nan_to_num(np.asarray(votes[g], np.float64)) * C.BUILDING_WEIGHTS.get(g, {}).get(mod, 1.0)
+        scale = np.where(tot > C.SMOOTH_GROUP_MAX, C.SMOOTH_GROUP_MAX / np.maximum(tot, 1e-9), 1.0)
+        for g in grp:
+            votes[g] = (np.asarray(votes[g], np.float64) * scale).astype(np.float32)
     # Data that cannot see into vegetation (drone photogrammetry, whatever its label): trees come out
     # as solid, smooth skins, so "laser did not get through" and "flat facets" do not mean roof there.
     st = see_through_fraction(ctx)
