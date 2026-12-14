@@ -147,6 +147,9 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
 
     edt = ndimage.distance_transform_edt(lab_mask)
     min_width = 2.0 * ndimage.maximum(edt, labels, idx) * res
+    # share of the object within EDGE_FRAC_DIST_M of its own outline: strips (hedge rows, walls) ~1.0
+    # even with a fat corner; houses 0.5-0.85 (max seen 0.85), warehouses ~0.3
+    edge_frac = ndimage.mean((edt * res <= C.EDGE_FRAC_DIST_M).astype(np.float64), labels, idx)
     l1, l2 = pca_axes_by_label(labels, idx, ctx.grid)
 
     def opt(key: str) -> np.ndarray:
@@ -169,6 +172,7 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
             # shape (curved, L, loops) 10+
             "thinness": (np.bincount(labels.ravel(), minlength=n + 1)[1:] * res * res) / np.maximum(min_width, res) ** 2,
             "rectilin": rectilinearity_by_label(labels, n),
+            "edge_frac": edge_frac,
             "ndvi_mean": opt("ndvi"),
             "exg_rel_mean": opt("exg_rel"),
             "texture_rel_mean": opt("texture_rel"),

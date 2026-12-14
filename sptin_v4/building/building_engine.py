@@ -68,7 +68,9 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         planarity = np.where(pt_ok, np.nan, planarity).astype(np.float32)
     thin = a("thinness") if _has(cands, "thinness") else np.zeros(len(cands))
     ribbon = np.where(((a("min_width_m") < C.RIBBON_MAX_WIDTH_M) & (a("elongation") > C.RIBBON_MIN_ELONGATION))
-                      | ((a("min_width_m") < C.RIBBON_THIN_MAX_WIDTH_M) & (thin > C.RIBBON_MIN_THINNESS)),
+                      | ((a("min_width_m") < C.RIBBON_THIN_MAX_WIDTH_M) & (thin > C.RIBBON_MIN_THINNESS))
+                      | ((a("area_m2") >= C.RIBBON_EDGE_MIN_AREA_M2)
+                         & ((a("edge_frac") if _has(cands, "edge_frac") else np.zeros(len(cands))) >= C.RIBBON_EDGE_FRAC)),
                       C.RIBBON_SCORE, 0.0).astype(np.float32)
     # vehicles / trailers / containers: flat, boxy, raised -> look like small buildings to geometry.
     # Box-size test is weak on its own (narrow garden sheds match it); DALES' car+truck classes decide.
@@ -76,7 +78,8 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
     box = (a("min_width_m") <= V["max_width_m"]) & (a("length_m") >= V["min_length_m"]) \
         & (a("length_m") <= V["max_length_m"]) & (a("height_med") >= V["min_height_m"]) \
         & (a("height_med") <= V["max_height_m"])
-    vehicle_box = np.where(box, V["box_score"], 0.0).astype(np.float32)
+    long_box = box & (a("length_m") >= V["long_min_length_m"])
+    vehicle_box = np.where(long_box, V["long_box_score"], np.where(box, V["box_score"], 0.0)).astype(np.float32)
     vehicle_dales = ramp(a("dales_vehicle"), V["dales_ramp"]) if _has(cands, "dales_vehicle") else None
     votes = {
         "roughness": ramp(a("rough_med"), R["roughness"][mod]),
