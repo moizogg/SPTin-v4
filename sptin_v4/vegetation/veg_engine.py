@@ -98,7 +98,7 @@ def pole_columns(ctx: PipelineContext) -> np.ndarray:
     """Points of pylon / mast bodies under an SPT pole top (bool, length N). Empty without SPT."""
     out = np.zeros(ctx.n, bool)
     pp = ctx.probs.get("dales_pole")
-    if pp is None:
+    if pp is None or not C.POLE_COLUMNS_ENABLED:
         return out
     top = np.nan_to_num(pp, nan=0.0) > 0.5
     if not top.any():
