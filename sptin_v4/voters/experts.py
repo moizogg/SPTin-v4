@@ -85,6 +85,7 @@ def run_dales(ctx: PipelineContext) -> bool:
     ctx.probs["dales_building"] = col("building")
     ctx.probs["dales_car"] = col("car", "truck")
     ctx.probs["dales_fence"] = col("fence")
+    ctx.probs["dales_struct"] = col("pole", "wire")
     sel = ctx.hag >= C.CAND_MIN_HAG
     ctx.rasters["dales_building"] = _mean_raster(ctx, ctx.probs["dales_building"], sel)
     ctx.rasters["dales_vehicle"] = _mean_raster(ctx, ctx.probs["dales_car"], sel)

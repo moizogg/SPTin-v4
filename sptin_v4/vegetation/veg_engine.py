@@ -67,9 +67,17 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
     if "sam3_car" in R:
         pc = ctx.grid.sample(R["sam3_car"], ctx.cell)
         sam3_car = np.where(pc > 0.5, -logit(pc), np.nan).astype(np.float32)
+    struct = None
+    if "dales_struct" in P:
+        ps = P["dales_struct"]
+        struct = np.where(ps > 0.5, -logit(ps), np.nan).astype(np.float32)
+    # single-return files: a multi-return share of 0 everywhere says nothing about plants
+    use_mr = mod == "airborne_lidar" and ctx.number_of_returns is not None \
+        and float(np.mean(np.asarray(ctx.number_of_returns) > 1)) >= C.MULTI_RETURN_MIN_SHARE
+    ctx.reports["veg_multi_return_used"] = bool(use_mr)
     scores = {
         "scattering": tgt(ramp(f["scattering"], VR["scattering"][mod])),
-        "multi_return": tgt(ramp(f["multi_return"], VR["multi_return"][mod])) if mod == "airborne_lidar" else None,
+        "multi_return": tgt(ramp(f["multi_return"], VR["multi_return"][mod])) if use_mr else None,
         "green": tgt(green),
         "texture": tgt(ramp(f["texture_rel"], VR["texture"][mod])) if "texture_rel" in f else None,
         "dales": tgt(logit(P["dales_veg"])) if "dales_veg" in P else None,
@@ -77,6 +85,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "car": tgt(car_pt),
         "sam3": tgt(logit(ctx.grid.sample(R["sam3_veg"], ctx.cell))) if "sam3_veg" in R else None,
         "sam3_car": tgt(sam3_car),
+        "dales_struct": tgt(struct),
     }
     total, contrib = fuse(scores, weights_for(C.VEG_WEIGHTS, mod), C.VEG_PRIOR)
     ctx.feats["veg_total"] = np.where(t, total, np.nan).astype(np.float32)

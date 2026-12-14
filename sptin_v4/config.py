@@ -284,6 +284,7 @@ VEG_WEIGHTS = {
     "sam3":         {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "sam3_car":     {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "texture":      {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},
+    "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},   # SPT pole/wire: pylons, masts are not plants
 }
 VEG_PRIOR = 1.0
 CAR_MIN_HAG = 0.8
@@ -332,7 +333,7 @@ EXPERT_CACHE_DIRS = (
 )
 DALES_PROBS_PATH = None          # explicit path overrides the search, e.g. "/content/drive/MyDrive/x_dales_probs_f16.npy"
 FLAIR_PROBS_PATH = None
-DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "fence": 5, "building": 7}
+DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fence": 5, "pole": 6, "building": 7}
 
 # ---------- fence detector (vectorized port of the V3.3 GOAT engine) ----------
 FENCE_CAND_MIN_HAG = 0.25
