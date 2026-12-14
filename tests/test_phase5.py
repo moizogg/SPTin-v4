@@ -105,6 +105,8 @@ def main(path):
     print(f"phase 4 grid points {int(grid4.sum()):,} -> phase 5 building points {int(b5.sum()):,} "
           f"({np.mean(b5[grid4]):.1%} of grid points kept, {int((b5 & ~grid4).sum()):,} added outside the grid)")
     print("phase 5:", ctx.reports["phase5"])
+    np.save(os.path.join(ctx.out_dir, "building_mask.npy"), np.packbits(b5))
+    print("saved building_mask.npy (packed bits, one per point, file order) for tools.score_vs_reference")
     overview(ctx, os.path.join(ctx.out_dir, "phase5_overview.png"))
     profiles(ctx, os.path.join(ctx.out_dir, "phase5_profiles.png"))
     print("saved", os.path.join(ctx.out_dir, "phase5_overview.png"), "and phase5_profiles.png")
