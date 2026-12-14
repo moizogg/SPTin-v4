@@ -132,7 +132,10 @@ RIBBON_SCORE = -3.0
 BUILDING_WEIGHTS = {
     "roughness":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "step_edge":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
-    "penetration": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    # off for buildings: the vegetation that becomes a building candidate is dense and trimmed (hedges,
+    # shrubs), which the laser does not penetrate either; roofs show MORE points below their top (walls,
+    # eaves). Report card AUC 0.49 Ouistreham / 0.42 Multan; on Sample PCD it gave every shrub +1.0.
+    "penetration": {"airborne_lidar": 0.0, "uav_photogrammetry": 0.0},
     "green":       {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "planarity":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "min_width":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
