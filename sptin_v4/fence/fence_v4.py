@@ -266,6 +266,9 @@ def absorb_wall_fringe(ctx: PipelineContext) -> int:
     green = np.zeros(ctx.n, bool)
     if "exg" in f:
         green = np.nan_to_num(f["exg"], nan=-1.0) >= C.FENCE_SHIELD_EXG
+    vt = f.get("veg_total")
+    if vt is not None:
+        green |= np.nan_to_num(vt, nan=-9.0) >= C.FENCE_SHIELD_PLANT     # clearly plant-like: a bush beside the wall
     cand = ((ctx.labels == 0) & (~ctx.is_ground) & (ctx.hag >= C.FENCE_POINT_MIN_HAG) & ~green
             & (ctx.hag <= near_top.ravel()[ctx.cell] + C.FENCE_ABSORB_ABOVE_M))
     ctx.labels[cand] = C.CLS_FENCE
