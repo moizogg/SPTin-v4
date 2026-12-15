@@ -40,6 +40,17 @@ def detect_cars(ctx: PipelineContext) -> None:
     R["car_like"] = car
 
 
+def is_green(ctx: PipelineContext) -> np.ndarray:
+    """Clearly green points (exg_rel > POLE_GREEN_EXG or ndvi > POLE_GREEN_NDVI): never steel, wire or paint."""
+    f = ctx.feats
+    green = np.zeros(ctx.n, bool)
+    if "ndvi" in f:
+        green |= np.nan_to_num(f["ndvi"], nan=-1.0) > C.POLE_GREEN_NDVI
+    if "exg_rel" in f:
+        green |= np.nan_to_num(f["exg_rel"], nan=-1e9) > C.POLE_GREEN_EXG
+    return green
+
+
 def green_relative(ctx: PipelineContext) -> np.ndarray:
     """ExG relative to the file's surely-not-plant surfaces: the less green part of the ground plus
     accepted roofs (Phase 5), in robust MAD units. Falls back to the Phase 2 ``exg_rel``."""
@@ -124,7 +135,8 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
     struct = None
     if "dales_struct" in P:
         ps = P["dales_struct"]
-        struct = np.where(ps > 0.5, -logit(ps), np.nan).astype(np.float32)
+        # green points abstain: on drone data SPT calls some lone trees "pole"
+        struct = np.where((ps > 0.5) & ~is_green(ctx), -logit(ps), np.nan).astype(np.float32)
     # single-return files: a multi-return share of 0 everywhere says nothing about plants
     use_mr = mod == "airborne_lidar" and ctx.number_of_returns is not None \
         and float(np.mean(np.asarray(ctx.number_of_returns) > 1)) >= C.MULTI_RETURN_MIN_SHARE
@@ -144,6 +156,8 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "paint": tgt(paint),
     }
     total, contrib = fuse(scores, weights_for(C.VEG_WEIGHTS, mod), C.VEG_PRIOR)
+    if C.VEG_KEEP_CONTRIB:
+        ctx.reports["veg_contrib"] = {k: v.astype(np.float16) for k, v in contrib.items()}
     ctx.feats["veg_total"] = np.where(t, total, np.nan).astype(np.float32)
     ctx.reports["veg_voters"] = sorted(contrib)
     logger.info("Vegetation voters: %s; %d target points, %.1f%% plant-like",
@@ -168,13 +182,7 @@ def pole_columns(ctx: PipelineContext) -> np.ndarray:
     foot = ndimage.binary_dilation(foot, iterations=k)
     foot = ndimage.binary_fill_holes(foot)
     under = foot.ravel()[ctx.cell] & (ctx.hag >= C.POLE_COLUMN_MIN_HAG) & ~ctx.is_ground
-    f = ctx.feats
-    green = np.zeros(ctx.n, bool)
-    if "ndvi" in f:
-        green |= np.nan_to_num(f["ndvi"], nan=-1.0) > C.POLE_GREEN_NDVI
-    if "exg_rel" in f:
-        green |= np.nan_to_num(f["exg_rel"], nan=-1e9) > C.POLE_GREEN_EXG
-    out = under & ~green
+    out = under & ~is_green(ctx)
     ctx.reports["pole_column_points"] = int(out.sum())
     return out
 

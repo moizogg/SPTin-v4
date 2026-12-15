@@ -109,6 +109,16 @@ def class1_gallery(ctx, lab, cands, out, max_items=24, min_area_m2=4.0, min_hag=
                     neg = sorted(((c[w], w[2:]) for w in w_cols if c[w] <= -0.5))[:3]
                     txt = (f"cand {cid}: score {c['total']:+.1f} {c.get('status', '')}"
                            + ("\nsunk by " + ", ".join(f"{nm} {v:+.1f}" for v, nm in neg) if neg else ""))
+        vc = ctx.reports.get("veg_contrib")
+        pm = m & (objs.ravel()[ctx.cell] == k)
+        if vc and pm.any():
+            tot = np.nanmedian(np.nan_to_num(ctx.feats["veg_total"][pm], nan=0.0))
+            med = {nm: float(np.median(np.asarray(v[pm], np.float32))) for nm, v in vc.items()}
+            negs = sorted((v, nm) for nm, v in med.items() if v <= -0.3)[:2]
+            pos = sorted(((v, nm) for nm, v in med.items() if v >= 0.3), reverse=True)[:2]
+            txt += (f"\nplant score {tot:+.1f}"
+                    + (" | for: " + ", ".join(f"{nm} {v:+.1f}" for v, nm in pos) if pos else "")
+                    + (" | against: " + ", ".join(f"{nm} {v:+.1f}" for v, nm in negs) if negs else ""))
         title = f"#{i + 1}  {area[k - 1]:.0f} m2, up to {hmax[k]:.1f} m\n{txt}"
         lines.append(f"#{i + 1}: {area[k - 1]:.0f} m2, height up to {hmax[k]:.1f} m | " + txt.replace("\n", " | "))
         r, c_ = divmod(i, cols)
@@ -156,6 +166,7 @@ def run_phase6(ctx):
 
 
 def main(path):
+    C.VEG_KEEP_CONTRIB = True
     if os.environ.get("VEG_PRIOR"):
         C.VEG_PRIOR = float(os.environ["VEG_PRIOR"])
     from sptin_v4.building.edge_refine import refine_building_points

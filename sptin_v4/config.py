@@ -294,6 +294,7 @@ VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real pla
 PAINT_MIN_SAT = 0.65
 PAINT_WIN_M = 0.9
 PAINT_SCORE = -1.0
+VEG_KEEP_CONTRIB = False          # keep per-voter vegetation contributions in reports (diagnostics only)
 VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
 VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
