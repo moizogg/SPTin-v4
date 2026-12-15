@@ -40,30 +40,10 @@ def run_phase7(ctx):
 
 
 def main(path):
-    from sptin_v4.building.edge_refine import refine_building_points
-    from sptin_v4.features_v4 import compute_point_features
-    from sptin_v4.ground_v4 import run_ground
-    from sptin_v4.io_las import read_las
-    from sptin_v4.rasters import build_rasters
-    from sptin_v4.voters.experts import run_dales, run_flair
-    from sptin_v4.voters.map_voter import build_map_rasters
-    from tests.test_phase4 import run_from_ctx
-
+    from tests.p5_cache import context_after_phase5
     C.VEG_KEEP_CONTRIB = True
-    ctx = read_las(path)
-    run_ground(ctx)
-    compute_point_features(ctx)
-    build_rasters(ctx)
-    build_map_rasters(ctx)
-    tag = ""
-    if os.environ.get("NO_DALES"):
-        tag = "_nodales"
-    else:
-        run_dales(ctx)
-    run_flair(ctx)
-    cands = run_from_ctx(ctx)
-    ctx.labels = np.zeros(ctx.n, np.uint8)
-    refine_building_points(ctx)
+    tag = "_nodales" if os.environ.get("NO_DALES") else ""
+    ctx, cands = context_after_phase5(path, tag)
     lab = run_phase7(ctx)
     np.save(os.path.join(ctx.out_dir, f"classes_p7{tag}.npy"), lab)
     out = os.path.join(ctx.out_dir, f"phase7_overview{tag}.png")

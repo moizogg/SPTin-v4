@@ -169,29 +169,9 @@ def main(path):
     C.VEG_KEEP_CONTRIB = True
     if os.environ.get("VEG_PRIOR"):
         C.VEG_PRIOR = float(os.environ["VEG_PRIOR"])
-    from sptin_v4.building.edge_refine import refine_building_points
-    from sptin_v4.features_v4 import compute_point_features
-    from sptin_v4.ground_v4 import run_ground
-    from sptin_v4.io_las import read_las
-    from sptin_v4.rasters import build_rasters
-    from sptin_v4.voters.experts import run_dales, run_flair
-    from sptin_v4.voters.map_voter import build_map_rasters
-    from tests.test_phase4 import run_from_ctx
-
-    ctx = read_las(path)
-    run_ground(ctx)
-    compute_point_features(ctx)
-    build_rasters(ctx)
-    build_map_rasters(ctx)
-    tag = ""
-    if os.environ.get("NO_DALES"):
-        tag = "_nodales"
-    else:
-        run_dales(ctx)
-    run_flair(ctx)
-    cands = run_from_ctx(ctx)
-    ctx.labels = np.zeros(ctx.n, np.uint8)
-    refine_building_points(ctx)
+    from tests.p5_cache import context_after_phase5
+    tag = "_nodales" if os.environ.get("NO_DALES") else ""
+    ctx, cands = context_after_phase5(path, tag)
     lab = run_phase6(ctx)
     np.save(os.path.join(ctx.out_dir, f"classes_p6{tag}.npy"), lab)
     if os.environ.get("VEG_PRIOR"):
