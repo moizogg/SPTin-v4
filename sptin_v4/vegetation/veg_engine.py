@@ -159,7 +159,10 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "multi_return": tgt(ramp(f["multi_return"], VR["multi_return"][mod])) if use_mr else None,
         "green": tgt(green),
         "texture": tgt(ramp(f["texture_rel"], VR["texture"][mod])) if "texture_rel" in f else None,
-        "dales": tgt(logit(P["dales_veg"])) if "dales_veg" in P else None,
+        # SPT may vote for plant on clearly green points but not against them: trained on airborne
+        # lidar, it misses low drone hedges that are obviously green (Multan L hedge: green +1.5, SPT -2.0)
+        "dales": tgt(np.where(is_green(ctx), np.maximum(logit(P["dales_veg"]), 0.0), logit(P["dales_veg"])))
+        if "dales_veg" in P else None,
         "flair": tgt(logit(P["flair_veg"])) if "flair_veg" in P else None,
         "car": tgt(car_pt),
         "sam3": tgt(logit(ctx.grid.sample(R["sam3_veg"], ctx.cell))) if "sam3_veg" in R else None,

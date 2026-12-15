@@ -264,7 +264,7 @@ MIN_POINT_HAG_FOR_BUILDING = 0.3
 # ---------- vegetation ----------
 VEG_RAMPS = {
     "scattering": {"airborne_lidar": (0.01, 0.08, -1.5, 1.5),
-                   "uav_photogrammetry": (0.01, 0.06, -0.8, 0.8)},
+                   "uav_photogrammetry": (0.01, 0.06, -0.3, 0.8)},   # drone plants are smooth skins: smoothness is weak evidence
     "multi_return": {"airborne_lidar": (0.05, 0.20, -0.5, 2.0),
                      "uav_photogrammetry": None},
     "ndvi": {"airborne_lidar": (0.05, 0.30, -0.5, 2.5),
