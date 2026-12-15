@@ -92,6 +92,8 @@ def class1_gallery(ctx, lab, cands, out, max_items=24, min_area_m2=4.0, min_hag=
     fig, axs = plt.subplots(rows * 2, cols, figsize=(cols * 4.2, rows * 8.6))
     axs = np.atleast_2d(axs)
     lines = []
+    exg_raw = ctx.feats.get("exg")
+    gr_rel = ctx.feats.get("exg_rel")
     for i, k in enumerate(keep):
         yy, xx = np.nonzero(objs == k)
         pad = max(10, int(4.0 / res))
@@ -116,6 +118,8 @@ def class1_gallery(ctx, lab, cands, out, max_items=24, min_area_m2=4.0, min_hag=
             med = {nm: float(np.median(np.asarray(v[pm], np.float32))) for nm, v in vc.items()}
             negs = sorted((v, nm) for nm, v in med.items() if v <= -0.3)[:2]
             pos = sorted(((v, nm) for nm, v in med.items() if v >= 0.3), reverse=True)[:2]
+            if exg_raw is not None:
+                txt += f"\ncolour rgb {np.median(ctx.rgb[pm], 0).astype(int).tolist()} exg {np.nanmedian(exg_raw[pm]):+.3f} exg_rel {np.nanmedian(gr_rel[pm]):+.1f} hag p50 {np.median(ctx.hag[pm]):.2f}"
             txt += (f"\nplant score {tot:+.1f}"
                     + (" | for: " + ", ".join(f"{nm} {v:+.1f}" for v, nm in pos) if pos else "")
                     + (" | against: " + ", ".join(f"{nm} {v:+.1f}" for v, nm in negs) if negs else ""))

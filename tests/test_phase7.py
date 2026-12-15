@@ -123,7 +123,8 @@ def main(path):
     overview(ctx, lab, out)
     print("saved", out)
     fence_debug_picture(ctx, lab, os.path.join(ctx.out_dir, f"fence_debug{tag}.png"))
-    class1_gallery(ctx, lab, cands, os.path.join(ctx.out_dir, f"class1_gallery_p7{tag}.png"))
+    class1_gallery(ctx, lab, cands, os.path.join(ctx.out_dir, f"class1_gallery_p7{tag}.png"),
+                   min_hag=float(os.environ.get("GALLERY_MIN_HAG", "1.0")))
     print("PHASE 7 PASS")
 
 
