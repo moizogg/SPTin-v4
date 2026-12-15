@@ -243,6 +243,35 @@ def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     return cand, ribbon
 
 
+def absorb_wall_fringe(ctx: PipelineContext) -> int:
+    """Undecided raised points just beside a fence/wall, no higher than its top and not green, join it.
+    Walls are labelled within a band around their centre line; the most smeared skin, rubble at the
+    foot and plaster lips just outside the band would otherwise end up class 1 beside the wall."""
+    dist = C.FENCE_ABSORB_M[ctx.modality] if isinstance(C.FENCE_ABSORB_M, dict) else C.FENCE_ABSORB_M
+    if dist <= 0:
+        return 0
+    grid = ctx.grid
+    res = grid.res
+    fence = ctx.labels == C.CLS_FENCE
+    if not fence.any():
+        return 0
+    H, W = grid.shape
+    top = np.full(H * W, -np.inf)
+    np.maximum.at(top, ctx.cell[fence], ctx.hag[fence])
+    top = top.reshape(H, W)
+    k = max(1, int(round(dist / res)))
+    near_top = ndimage.maximum_filter(top, size=2 * k + 1)
+    f = ctx.feats
+    green = np.zeros(ctx.n, bool)
+    if "exg" in f:
+        green = np.nan_to_num(f["exg"], nan=-1.0) >= C.FENCE_SHIELD_EXG
+    cand = ((ctx.labels == 0) & (~ctx.is_ground) & (ctx.hag >= C.FENCE_POINT_MIN_HAG) & ~green
+            & (ctx.hag <= near_top.ravel()[ctx.cell] + C.FENCE_ABSORB_ABOVE_M))
+    ctx.labels[cand] = C.CLS_FENCE
+    ctx.reports["fence_absorbed_points"] = int(cand.sum())
+    return int(cand.sum())
+
+
 def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     """Detect wall/fence segments, decide each, label class 20 (or 6 for building walls)."""
     grid = ctx.grid
@@ -346,6 +375,7 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     seg_bw[1:] = bwall
     ctx.labels[lab_pts & seg_ok[pt_seg]] = C.CLS_FENCE
     ctx.labels[lab_pts & seg_bw[pt_seg]] = C.CLS_BUILDING
+    absorb_wall_fringe(ctx)
 
     X, Y = grid.cell_centers()
     df = pd.DataFrame({
