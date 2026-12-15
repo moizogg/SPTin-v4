@@ -250,9 +250,20 @@ def decide_veg_objects(ctx: PipelineContext, tgt: np.ndarray, vt: np.ndarray) ->
     in_obj = obj > 0
     o = obj[in_obj] - 1
     dec = np.where(whole[o], med[o] > 0, cell_veg.ravel()[ctx.cell[in_obj]])
+    need = C.VEG_OBJ_MIN_GREEN_SHARE.get(ctx.modality) if isinstance(C.VEG_OBJ_MIN_GREEN_SHARE, dict) else None
+    n_colour = 0
+    if need and ctx.rgb is not None:
+        # with real colour, a plant shows some green: an object with (almost) no green points is a wall,
+        # block, pile or junk even when its shape looks rough
+        gsh = np.bincount(r_obj, weights=is_green(ctx)[r_idx].astype(np.float64), minlength=n + 1)[1:]
+        gsh = gsh / np.maximum(np.bincount(r_obj, minlength=n + 1)[1:], 1)
+        grey = gsh[o] < need
+        n_colour = int((dec & grey).sum())
+        dec = dec & ~grey
     out[in_obj] = dec
     ctx.reports["veg_objects"] = {"objects": int(n), "whole": int(whole.sum()), "large": int((~whole).sum()),
-                                  "points_changed": int((out[tgt] != point_veg[tgt]).sum())}
+                                  "points_changed": int((out[tgt] != point_veg[tgt]).sum()),
+                                  "not_green_points": n_colour}
     logger.info("Vegetation objects: %s", ctx.reports["veg_objects"])
     return out
 

@@ -64,6 +64,11 @@ def fence_candidates(ctx: PipelineContext) -> np.ndarray:
     return cand
 
 
+def _per(v, mod: str):
+    """A setting that may be given per sensor ({modality: value}) or as one value."""
+    return v.get(mod) if isinstance(v, dict) else v
+
+
 def _shift(a: np.ndarray, dy: int, dx: int, fill: float) -> np.ndarray:
     """a shifted so that out[y, x] = a[y + dy, x + dx] (fill outside)."""
     out = np.full_like(a, fill)
@@ -128,7 +133,16 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     Hs = np.where(occupied, Hs, np.nan).reshape(shape)            # cells without any point: unknown
     side_m = C.FENCE_RIDGE_SIDE_M[ctx.modality] if isinstance(C.FENCE_RIDGE_SIDE_M, dict) else C.FENCE_RIDGE_SIDE_M
     R, K, dirs = ridge_response(Hs, res, side_m)
-    crest = (R >= C.FENCE_RIDGE_MIN_M) & (np.nan_to_num(Hs, nan=-1) >= C.FENCE_SEED_MIN_HMAX) & (np.nan_to_num(Hs, nan=99) <= C.FENCE_RIDGE_MAX_HAG)
+    Hn = np.nan_to_num(Hs, nan=-1)
+    crest = (R >= C.FENCE_RIDGE_MIN_M) & (Hn >= C.FENCE_SEED_MIN_HMAX) & (np.nan_to_num(Hs, nan=99) <= C.FENCE_RIDGE_MAX_HAG)
+    weak_m = _per(C.FENCE_RIDGE_WEAK_M, ctx.modality)
+    if weak_m is not None and crest.any():
+        # hysteresis: a weaker crest counts when it continues a strong one (drone walls fade in and out
+        # along their length; a lone weak crest is still ignored)
+        weak = (R >= weak_m) & (Hn >= C.FENCE_RIDGE_WEAK_HMAX) & (np.nan_to_num(Hs, nan=99) <= C.FENCE_RIDGE_MAX_HAG)
+        lab_w, _ = ndimage.label(weak | crest, structure=np.ones((3, 3), bool))
+        keep_ids = np.unique(lab_w[crest])
+        crest = np.isin(lab_w, keep_ids[keep_ids > 0])
     # thin across the crest: keep cells not lower in response than both neighbours across the wall
     keep = crest.copy()
     for k in range(len(dirs)):
@@ -142,7 +156,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     crest = keep
     min_len = max(3, int(round(C.FENCE_LINE_MIN_M / res)))
     segs = probabilistic_hough_line(crest, threshold=max(3, min_len // 2), line_length=min_len,
-                                    line_gap=max(1, int(round(C.FENCE_LINE_GAP_M / res))),
+                                    line_gap=max(1, int(round(_per(C.FENCE_LINE_GAP_M, ctx.modality) / res))),
                                     theta=np.linspace(-np.pi / 2, np.pi / 2, 180, endpoint=False), rng=0)
     # segments as (x0, y0, x1, y1) in cells; height = median crest height along the segment
     centre = np.zeros(shape, bool)
@@ -168,13 +182,13 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
             if a == b:
                 continue
             da = abs(ang[a] - ang[b]); da = min(da, np.pi - da)
-            if np.degrees(da) > C.FENCE_BRIDGE_MAX_ANGLE_DEG:
+            if np.degrees(da) > _per(C.FENCE_BRIDGE_MAX_ANGLE_DEG, ctx.modality):
                 continue
             p, q = ends[i], ends[j]
             # lateral offset of q from line a
             ux, uy = np.cos(ang[a]), np.sin(ang[a])
             lat = abs((q[0] - P[a, 0]) * uy - (q[1] - P[a, 1]) * ux) * res
-            if lat > C.FENCE_BRIDGE_MAX_OFFSET_M:
+            if lat > _per(C.FENCE_BRIDGE_MAX_OFFSET_M, ctx.modality):
                 continue
             gap = np.hypot(*(q - p)) * res
             rr, cc = draw_line(int(round(p[1])), int(round(p[0])), int(round(q[1])), int(round(q[0])))
@@ -438,6 +452,11 @@ def building_edge_reference(ctx: PipelineContext) -> dict | None:
         return None
     e = float(spread.median())
     out = {"edge_noise_m": round(e, 3), "edge_cells": int(len(spread))}
+    if e > C.FENCE_REF_MAX_M:
+        # roof edges this ragged are not crisp buildings (equipment, tree-covered or mis-labelled
+        # objects); no wall could be judged against them, so keep the default tolerances
+        ctx.reports["fence_building_reference"] = {**out, "used": False}
+        return None
     ctx.reports["fence_building_reference"] = out
     return out
 
@@ -510,6 +529,16 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     ndsm = ctx.rasters["ndsm"]
     smear = C.FENCE_SLAB_SMEAR_M[mod]
     U = C.FENCE_XSEC_HALF_M
+    # raised blocks wider than any wall (sheds, stores, stacks beside a wall): never wall points
+    blk = np.zeros(pool.size, bool)
+    bw = _per(C.FENCE_BLOCK_MIN_M, mod) if C.FENCE_BLOCK_MIN_M else None
+    if bw:
+        rb = max(1, int(np.ceil((bw / res - 1) / 2)))
+        yy, xx = np.mgrid[-rb:rb + 1, -rb:rb + 1]
+        raised = np.nan_to_num(R["Hs"], nan=0.0) >= C.FENCE_SEED_MIN_HMAX
+        block = ndimage.binary_opening(raised, structure=(xx ** 2 + yy ** 2) <= rb * rb + 0.5)
+        blk = block.ravel()[ctx.cell[pool]]
+        ctx.reports["fence_block_cells"] = int(block.sum())
     rows = []
     members = []
     for i in range(n):
@@ -674,7 +703,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
                 continue
             why_c["pairs"] += 1
             da = abs(angs[a_] - angs[b_]); da = min(da, np.pi - da)
-            if np.degrees(da) > C.FENCE_CONT_MAX_ANGLE_DEG:
+            if np.degrees(da) > _per(C.FENCE_CONT_MAX_ANGLE_DEG, mod):
                 why_c["angle"] += 1
                 continue
             p0, q0 = ends[i_], ends[j_]
@@ -684,7 +713,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
             tdir = np.array([np.cos(angs[a_]), np.sin(angs[a_])])
             dq = q0 - p0
             lat = abs(tdir[0] * dq[1] - tdir[1] * dq[0])
-            if lat > C.FENCE_CONT_MAX_OFFSET_M:
+            if lat > _per(C.FENCE_CONT_MAX_OFFSET_M, mod):
                 why_c["offset"] += 1
                 continue
             tb = (q0 - p0) / gl; nb_ = np.array([-tb[1], tb[0]])
@@ -719,6 +748,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         du = np.abs(uv - off)
         inside = (du <= core + smear) & (hp[idx] <= h[i] + C.FENCE_SLAB_ABOVE_M)
         inside &= ~((du > core) & (vt[idx] >= C.FENCE_V_PLANT_MIN))      # a bush beside the wall stays a bush
+        inside &= ~blk[idx]
         lab[idx[inside]] = C.CLS_FENCE if decision[i] == "fence" else C.CLS_BUILDING
     # bridges inherit their group's decision
     for a_, b_, pxa, pya, qxa, qya in pairs:
@@ -736,7 +766,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         sv, uv = d @ tb, d @ nb_
         hmax = max(h[a_], h[b_])
         inside = ((sv >= 0) & (sv <= Lb) & (np.abs(uv) <= C.FENCE_SLAB_MIN_HALF_M + smear)
-                  & (hp[idx] <= hmax + C.FENCE_SLAB_ABOVE_M) & (vt[idx] < C.FENCE_V_PLANT_MIN))
+                  & (hp[idx] <= hmax + C.FENCE_SLAB_ABOVE_M) & (vt[idx] < C.FENCE_V_PLANT_MIN) & ~blk[idx])
         lab[idx[inside] ] = np.where(lab[idx[inside]] == 0, C.CLS_FENCE, lab[idx[inside]])
     # wall zone for accepted walls (drone walls are wide smeared skins): every raised point within the
     # wall's half-width + smear of its accepted lines and joins, no higher than the local top, not plant-like
@@ -757,7 +787,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         top_local = ndimage.maximum_filter(np.where(acc, Hz, 0.0), size=2 * max(1, int(round(half_z / res))) + 1)
         cpool = ctx.cell[pool]
         zf = zone.ravel()[cpool]
-        add = zf & (lab == 0) & (hp <= top_local.ravel()[cpool] + C.FENCE_SLAB_ABOVE_M) & (vt < C.FENCE_V_PLANT_MIN)
+        add = zf & (lab == 0) & (hp <= top_local.ravel()[cpool] + C.FENCE_SLAB_ABOVE_M) & (vt < C.FENCE_V_PLANT_MIN) & ~blk
         lab[add] = C.CLS_FENCE
     sel = lab > 0
     ctx.labels[pool[sel]] = lab[sel]

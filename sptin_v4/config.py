@@ -297,6 +297,7 @@ PAINT_SCORE = -1.0
 VEG_KEEP_CONTRIB = False          # keep per-voter vegetation contributions in reports (diagnostics only)
 VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
 VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
+VEG_OBJ_MIN_GREEN_SHARE = {"uav_photogrammetry": 0.15}   # with RGB: objects with fewer green raised points are not plants (dry/leafless plants then go to class 1)
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
 VEG_OBJ_SMOOTH_M = 3.0            # larger objects: plant-vote share over this window, per cell
 # Pylon / mast bodies: SPT finds the pole top but calls the lattice body "vegetation". Points under a
@@ -366,13 +367,15 @@ FENCE_DETECTOR = "ridge"          # "ridge" (crest + straight lines, default), "
 FENCE_RIDGE_SIDE_MIN_M = 0.6      # a crest must stand above the lowest point between these distances on both sides
 FENCE_RIDGE_SIDE_M = {"airborne_lidar": 1.0, "uav_photogrammetry": 1.5}   # drone walls are smeared wider
 FENCE_RIDGE_MIN_M = 0.4           # crest height above both sides
+FENCE_RIDGE_WEAK_M = {"airborne_lidar": None, "uav_photogrammetry": 0.2}   # hysteresis: weaker crest kept when connected to a strong one (drone walls fade in and out); None = off
+FENCE_RIDGE_WEAK_HMAX = 0.35      # ... and at least this high
 FENCE_RIDGE_MAX_HAG = 4.0         # walls/fences are not taller than this
 FENCE_LINE_MIN_M = 1.5            # shortest straight crest piece
-FENCE_LINE_GAP_M = 0.6            # gap allowed inside one Hough line
+FENCE_LINE_GAP_M = {"airborne_lidar": 0.6, "uav_photogrammetry": 1.0}     # gap allowed inside one Hough line
 FENCE_BRIDGE_MAX_M = 4.0          # longest gap joined between collinear pieces when the gap is still raised
 FENCE_BRIDGE_OPEN_MAX_M = 1.0     # longest gap joined across open ground (gates and driveways are wider)
-FENCE_BRIDGE_MAX_ANGLE_DEG = 12.0
-FENCE_BRIDGE_MAX_OFFSET_M = 0.5
+FENCE_BRIDGE_MAX_ANGLE_DEG = {"airborne_lidar": 12.0, "uav_photogrammetry": 20.0}
+FENCE_BRIDGE_MAX_OFFSET_M = {"airborne_lidar": 0.5, "uav_photogrammetry": 0.8}
 FENCE_BRIDGE_RAISED_FRAC = 0.4    # gap counts as raised when its median height >= this share of the lower wall
 # --- step 2: cross-section judge (votes start at 0; ramps are (lo, hi, value_at_lo, value_at_hi)) ---
 FENCE_XSEC_HALF_M = 1.2           # points this far across a segment are looked at
@@ -387,6 +390,7 @@ FENCE_V_FLAT_FLOOR = (0.04, 0.15, 1.0, -1.5)      # median crest jump between 0.
 FENCE_V_STRAIGHT_FLOOR = (0.08, 0.25, 0.5, -1.0)  # RMS wander of the crest line (crisp-lidar floor)
 FENCE_REF_FACTOR = 1.0            # tolerance = max(floor, this x the roof-edge noise of confirmed buildings)
 FENCE_REF_MIN_EDGE_CELLS = 100
+FENCE_REF_MAX_M = 0.5             # roof-edge noise above this = not a usable reference (ragged "buildings"); defaults kept
 FENCE_REGULAR_CAP = (-1.5, 1.0)   # flat top + straight form one capped regularity vote
 # starting score: lidar 0 (shrub lines and hedges must be ruled out by the cross-section); drone +1
 # (a crest that passed ridge + straight-line + not-green tests is almost always a wall there, and
@@ -411,8 +415,8 @@ SPT_TRUST_IOU_HI = 0.80           # ... and reaches full weight
 FENCE_SPT_WEIGHT = {"airborne_lidar": 1.0, "uav_photogrammetry": 0.3}
 FENCE_SPT_CLIP = (-0.2, 2.0)      # nearly one-sided: DALES never saw mud/stone walls, "no fence seen" is not evidence
 FENCE_CONT_MAX_M = 6.0            # accepted fence pieces in line are joined over gaps up to this ...
-FENCE_CONT_MAX_ANGLE_DEG = 10.0
-FENCE_CONT_MAX_OFFSET_M = 0.4
+FENCE_CONT_MAX_ANGLE_DEG = {"airborne_lidar": 10.0, "uav_photogrammetry": 20.0}
+FENCE_CONT_MAX_OFFSET_M = {"airborne_lidar": 0.4, "uav_photogrammetry": 0.8}
 FENCE_CONT_LINE_M = 0.3           # ... when this close to the line ...
 FENCE_CONT_MIN_SHARE = 0.5        # ... at least this share of 0.5 m slices of the gap hold a point >= FENCE_MIN_HEIGHT_M
 FENCE_JOIN_M = 0.8                # segments meeting at a corner / T-junction (an end this close) form one wall
@@ -421,6 +425,7 @@ FENCE_BSIDE_M = 0.6               # a building this close on either side (>= FEN
 FENCE_SLAB_MIN_HALF_M = 0.2       # points within max(this, 2 sigma_u) + smear of the crest line are the wall
 FENCE_SLAB_SMEAR_M = {"airborne_lidar": 0.1, "uav_photogrammetry": 0.35}
 FENCE_SLAB_ABOVE_M = 0.2
+FENCE_BLOCK_MIN_M = {"airborne_lidar": None, "uav_photogrammetry": 2.0}   # raised blocks at least this wide are not wall points (None = off)
 FENCE_ZONE_HALF_M = {"airborne_lidar": 0.4, "uav_photogrammetry": 1.0}   # accepted walls take raised points this far from their line
 FENCE_DETECTOR_OLD = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
