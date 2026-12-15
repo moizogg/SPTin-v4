@@ -81,6 +81,8 @@ def run_phase6(ctx):
     print("phase 6: voters", ctx.reports.get("veg_voters"), "| car-shaped objects", ctx.reports.get("n_car_like"),
           "| pylon/mast body points", ctx.reports.get("pole_column_points", 0))
     print("vegetation objects:", ctx.reports.get("veg_objects"))
+    print("green reference:", ctx.reports.get("veg_green_ref"), "| paint/plastic points:", ctx.reports.get("paint_points"),
+          "| plant head start:", C.VEG_PRIOR)
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if "dales_struct" in ctx.probs:
         ps = np.nan_to_num(ctx.probs["dales_struct"], nan=0.0)
@@ -92,6 +94,8 @@ def run_phase6(ctx):
 
 
 def main(path):
+    if os.environ.get("VEG_PRIOR"):
+        C.VEG_PRIOR = float(os.environ["VEG_PRIOR"])
     from sptin_v4.building.edge_refine import refine_building_points
     from sptin_v4.features_v4 import compute_point_features
     from sptin_v4.ground_v4 import run_ground
@@ -117,6 +121,8 @@ def main(path):
     refine_building_points(ctx)
     lab = run_phase6(ctx)
     np.save(os.path.join(ctx.out_dir, f"classes_p6{tag}.npy"), lab)
+    if os.environ.get("VEG_PRIOR"):
+        tag += f"_prior{C.VEG_PRIOR:g}"
     out = os.path.join(ctx.out_dir, f"phase6_overview{tag}.png")
     overview(ctx, lab, out)
     print("saved", out)

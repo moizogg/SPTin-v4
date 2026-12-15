@@ -40,6 +40,60 @@ def detect_cars(ctx: PipelineContext) -> None:
     R["car_like"] = car
 
 
+def green_relative(ctx: PipelineContext) -> np.ndarray:
+    """ExG relative to the file's surely-not-plant surfaces: the less green part of the ground plus
+    accepted roofs (Phase 5), in robust MAD units. Falls back to the Phase 2 ``exg_rel``."""
+    f = ctx.feats
+    exg = f.get("exg")
+    if exg is None or not np.isfinite(exg).any():
+        return f["exg_rel"]
+    g = exg[ctx.is_ground]
+    g = g[np.isfinite(g)]
+    ref = [g[g <= np.percentile(g, C.EXG_REF_GROUND_PCTL)]] if len(g) else []
+    roofs = exg[ctx.labels == C.CLS_BUILDING]
+    roofs = roofs[np.isfinite(roofs)]
+    if len(roofs):
+        ref.append(roofs)
+    if not ref:
+        return f["exg_rel"]
+    ref = np.concatenate(ref)
+    med = float(np.median(ref))
+    mad = max(float(np.median(np.abs(ref - med))) * 1.4826, C.EXG_MAD_FLOOR)
+    ctx.reports["veg_green_ref"] = {"median": round(med, 4), "mad": round(mad, 4), "n_roof": int(len(roofs))}
+    return ((exg - med) / mad).astype(np.float32)
+
+
+def paint_score(ctx: PipelineContext) -> np.ndarray | None:
+    """Negative vote for strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal).
+    Leaves are never that saturated and always show light/shade speckle. NaN = abstain."""
+    if ctx.rgb is None:
+        return None
+    rgb = ctx.rgb.astype(np.float32)
+    mx, mn = rgb.max(1), rgb.min(1)
+    sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1.0), 0.0)
+    lum = 0.299 * rgb[:, 0] + 0.587 * rgb[:, 1] + 0.114 * rgb[:, 2]
+    raised = (~ctx.is_ground) & (ctx.hag >= C.VEG_OBJ_MIN_HAG)
+    if not raised.any():
+        return None
+    H, W = ctx.grid.shape
+    c = ctx.cell[raised]
+    n1 = np.bincount(c, minlength=H * W).astype(np.float64)
+    s1 = np.bincount(c, weights=lum[raised], minlength=H * W)
+    s2 = np.bincount(c, weights=lum[raised].astype(np.float64) ** 2, minlength=H * W)
+    k = max(3, int(round(C.PAINT_WIN_M / ctx.grid.res)) | 1)
+    N = ndimage.uniform_filter(n1.reshape(H, W), k)
+    S1 = ndimage.uniform_filter(s1.reshape(H, W), k)
+    S2 = ndimage.uniform_filter(s2.reshape(H, W), k)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        var = S2 / N - (S1 / N) ** 2
+    lstd = np.sqrt(np.clip(np.nan_to_num(var, nan=0.0), 0, None)).ravel()[ctx.cell]
+    roof = ctx.labels == C.CLS_BUILDING
+    flat_ref = float(np.median(lstd[roof])) if roof.sum() > 100 else float(np.percentile(lstd[raised], 25))
+    hit = raised & (sat > C.PAINT_MIN_SAT) & (lstd <= flat_ref)
+    ctx.reports["paint_points"] = int(hit.sum())
+    return np.where(hit, np.float32(C.PAINT_SCORE), np.float32(np.nan))
+
+
 def compute_veg_scores(ctx: PipelineContext) -> None:
     """Fuse plant vs not-plant votes for every non-ground undecided point: ``feats["veg_total"]``."""
     mod = ctx.modality
@@ -58,7 +112,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
     if "ndvi" in f:
         green = ramp(f["ndvi"], VR["ndvi"][mod])
     elif "exg_rel" in f:
-        green = ramp(f["exg_rel"], VR["exg_rel"][mod])
+        green = ramp(green_relative(ctx), VR["exg_rel"][mod])
     else:
         green = None
     car_pt = np.where(ctx.grid.sample(R["car_like"], ctx.cell) > 0, C.CAR_SCORE, np.nan).astype(np.float32) \
@@ -75,6 +129,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
     use_mr = mod == "airborne_lidar" and ctx.number_of_returns is not None \
         and float(np.mean(np.asarray(ctx.number_of_returns) > 1)) >= C.MULTI_RETURN_MIN_SHARE
     ctx.reports["veg_multi_return_used"] = bool(use_mr)
+    paint = paint_score(ctx)
     scores = {
         "scattering": tgt(ramp(f["scattering"], VR["scattering"][mod])),
         "multi_return": tgt(ramp(f["multi_return"], VR["multi_return"][mod])) if use_mr else None,
@@ -86,6 +141,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "sam3": tgt(logit(ctx.grid.sample(R["sam3_veg"], ctx.cell))) if "sam3_veg" in R else None,
         "sam3_car": tgt(sam3_car),
         "dales_struct": tgt(struct),
+        "paint": tgt(paint),
     }
     total, contrib = fuse(scores, weights_for(C.VEG_WEIGHTS, mod), C.VEG_PRIOR)
     ctx.feats["veg_total"] = np.where(t, total, np.nan).astype(np.float32)

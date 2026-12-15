@@ -267,10 +267,12 @@ VEG_RAMPS = {
                    "uav_photogrammetry": (0.01, 0.06, -0.8, 0.8)},
     "multi_return": {"airborne_lidar": (0.05, 0.20, -0.5, 2.0),
                      "uav_photogrammetry": None},
-    "ndvi": {"airborne_lidar": (0.05, 0.30, -1.5, 2.5),
-             "uav_photogrammetry": (0.05, 0.30, -1.5, 2.5)},
-    "exg_rel": {"airborne_lidar": (0.5, 4.0, -1.0, 1.5),
-                "uav_photogrammetry": (0.5, 4.0, -1.0, 1.5)},
+    "ndvi": {"airborne_lidar": (0.05, 0.30, -0.5, 2.5),
+             "uav_photogrammetry": (0.05, 0.30, -0.5, 2.5)},
+    # one-sided: green is strong evidence for plant; not green is only weak evidence against
+    # (dry, dusty, autumn and leafless plants are not green)
+    "exg_rel": {"airborne_lidar": (0.5, 4.0, -0.2, 1.5),
+                "uav_photogrammetry": (0.5, 4.0, -0.2, 1.5)},
     "texture": {"airborne_lidar": (1.0, 5.0, -0.3, 1.0),
                 "uav_photogrammetry": (1.0, 5.0, -0.3, 1.0)},
 }
@@ -284,9 +286,14 @@ VEG_WEIGHTS = {
     "sam3":         {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "sam3_car":     {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "texture":      {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},
-    "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},   # SPT pole/wire: pylons, masts are not plants
+    "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},
+    "paint":        {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},   # SPT pole/wire: pylons, masts are not plants
 }
-VEG_PRIOR = 1.0
+VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
+# Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)
+PAINT_MIN_SAT = 0.65
+PAINT_WIN_M = 0.9
+PAINT_SCORE = -1.0
 VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
 VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
