@@ -392,6 +392,12 @@ FENCE_LOW_WALL_SCORE = -1.0
 FENCE_V_PLANT_MIN = 1.5           # median plant score at or above this = plant-like top
 FENCE_V_PLANT_SCORE = -1.5
 FENCE_HEDGE_MIN_WIDTH = 0.35      # green / porous only vetoes when the crest is not paper-thin (chain-link)
+FENCE_CALIB_MIN_LEN_M = 2.5       # self-calibration anchors: segments at least this long ...
+FENCE_CALIB_MAX_FACTOR = 2.0      # flatness / straightness tolerance may widen to at most this x default
+FENCE_CALIB_MAX_WIDTH_FACTOR = 1.5
+FENCE_CALIB_MIN_N = 8             # ... and at least this many of them, else defaults stay
+SPT_TRUST_IOU_LO = 0.45           # SPT-vs-our-buildings IoU at which SPT weight starts ...
+SPT_TRUST_IOU_HI = 0.80           # ... and reaches full weight
 FENCE_SPT_WEIGHT = {"airborne_lidar": 1.0, "uav_photogrammetry": 0.3}
 FENCE_SPT_CLIP = (-0.5, 1.5)
 FENCE_CONT_MAX_M = 6.0            # accepted fence pieces in line are joined over gaps up to this ...

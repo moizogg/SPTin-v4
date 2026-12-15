@@ -103,6 +103,8 @@ def run_phase7(ctx):
     assert int((lab == 0).sum()) == 0, "points still undecided"
     print("phase 7: fence segments", ctx.reports.get("fence_decisions"), "| fence points", ctx.reports.get("n_fence_points"))
     print("wall-seed rules, share of raised cells passing:", ctx.reports.get("fence_seed_pass"))
+    print("fence calibration:", ctx.reports.get("fence_calibration"), "| SPT agreement:", ctx.reports.get("spt_agreement"),
+          "| continuity joins:", ctx.reports.get("fence_continuity_joins"))
     share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 20)}
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if len(seg):

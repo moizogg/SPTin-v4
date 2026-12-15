@@ -82,6 +82,7 @@ def ridge_response(Hs: np.ndarray, res: float, side_m: float, n_dir: int = 8):
     Returns (response in metres, best direction index, unit vectors (dy, dx) of the wall direction)."""
     t0 = max(1, int(round(C.FENCE_RIDGE_SIDE_MIN_M / res)))
     t1 = max(t0, int(round(side_m / res)))
+    Hk = np.where(np.isnan(Hs), np.inf, Hs).astype(np.float32)   # empty cells are unknown, never "low"
     best = np.full(Hs.shape, -np.inf, np.float32)
     best_k = np.zeros(Hs.shape, np.int8)
     dirs = []
@@ -94,9 +95,9 @@ def ridge_response(Hs: np.ndarray, res: float, side_m: float, n_dir: int = 8):
         lo_m = np.full(Hs.shape, np.inf, np.float32)
         for t in range(t0, t1 + 1):
             dy, dx = int(round(ny * t)), int(round(nx * t))
-            lo_p = np.minimum(lo_p, _shift(Hs, dy, dx, 0.0))
-            lo_m = np.minimum(lo_m, _shift(Hs, -dy, -dx, 0.0))
-        r = Hs - np.maximum(lo_p, lo_m)
+            lo_p = np.minimum(lo_p, _shift(Hk, dy, dx, np.inf))
+            lo_m = np.minimum(lo_m, _shift(Hk, -dy, -dx, np.inf))
+        r = np.nan_to_num(Hs, nan=-np.inf) - np.maximum(lo_p, lo_m)
         upd = r > best
         best[upd] = r[upd]
         best_k[upd] = k
@@ -123,10 +124,11 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     Hs = np.zeros(grid.nx * grid.ny, np.float32)
     if up.any():
         np.maximum.at(Hs, ctx.cell[up], hag[up].astype(np.float32))
-    Hs = Hs.reshape(shape)
+    occupied = np.bincount(ctx.cell, minlength=grid.nx * grid.ny) > 0
+    Hs = np.where(occupied, Hs, np.nan).reshape(shape)            # cells without any point: unknown
     side_m = C.FENCE_RIDGE_SIDE_M[ctx.modality] if isinstance(C.FENCE_RIDGE_SIDE_M, dict) else C.FENCE_RIDGE_SIDE_M
     R, K, dirs = ridge_response(Hs, res, side_m)
-    crest = (R >= C.FENCE_RIDGE_MIN_M) & (Hs >= C.FENCE_SEED_MIN_HMAX) & (Hs <= C.FENCE_RIDGE_MAX_HAG)
+    crest = (R >= C.FENCE_RIDGE_MIN_M) & (np.nan_to_num(Hs, nan=-1) >= C.FENCE_SEED_MIN_HMAX) & (np.nan_to_num(Hs, nan=99) <= C.FENCE_RIDGE_MAX_HAG)
     # thin across the crest: keep cells not lower in response than both neighbours across the wall
     keep = crest.copy()
     for k in range(len(dirs)):
@@ -148,7 +150,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     S = []
     for (x0, y0), (x1, y1) in segs:
         rr, cc = draw_line(y0, x0, y1, x1)
-        h = float(np.median(Hs[rr, cc]))
+        h = float(np.nanmedian(Hs[rr, cc])) if np.isfinite(Hs[rr, cc]).any() else 0.0
         centre[rr, cc] = True
         S.append((x0, y0, x1, y1, h))
     n_bridged = 0
@@ -177,7 +179,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
             gap = np.hypot(*(q - p)) * res
             rr, cc = draw_line(int(round(p[1])), int(round(p[0])), int(round(q[1])), int(round(q[0])))
             hmin = min(P[a, 4], P[b, 4])
-            raised = np.median(Hs[rr, cc]) >= max(C.FENCE_SEED_MIN_HMAX, C.FENCE_BRIDGE_RAISED_FRAC * hmin)
+            raised = np.nanmedian(np.nan_to_num(Hs[rr, cc], nan=0.0)) >= max(C.FENCE_SEED_MIN_HMAX, C.FENCE_BRIDGE_RAISED_FRAC * hmin)
             if gap <= C.FENCE_BRIDGE_OPEN_MAX_M or raised:
                 bridge[rr, cc] = True
                 n_bridged += 1
@@ -186,7 +188,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
     rad = max(1, int(np.ceil(half / res)))
     near = ndimage.binary_dilation(centre_all, structure=np.ones((3, 3), bool), iterations=rad)
-    wall = near & (Hs >= C.FENCE_CAND_MIN_HAG)
+    wall = near & (np.nan_to_num(Hs, nan=0.0) >= C.FENCE_CAND_MIN_HAG)
     dbg = np.zeros(shape, np.uint8)
     dbg[crest] = 2
     dbg[centre] = 1
@@ -413,6 +415,23 @@ def absorb_wall_fringe(ctx: PipelineContext) -> int:
     return int(cand.sum())
 
 
+def spt_agreement(ctx: PipelineContext) -> float:
+    """How far SPT can be trusted in this file: IoU of SPT's buildings with our confirmed buildings
+    (raised points), mapped to a 0..1 weight factor. Out-of-domain files (SPT trained on DALES lidar)
+    get little or no SPT weight automatically."""
+    pb = ctx.probs.get("dales_building")
+    if pb is None:
+        return 0.0
+    m = (~ctx.is_ground) & (ctx.hag >= 1.0)
+    a = np.nan_to_num(pb[m], nan=0.0) > 0.5
+    b = ctx.labels[m] == C.CLS_BUILDING
+    inter, union = int((a & b).sum()), int((a | b).sum())
+    iou = inter / union if union else 0.0
+    w = float(np.clip((iou - C.SPT_TRUST_IOU_LO) / (C.SPT_TRUST_IOU_HI - C.SPT_TRUST_IOU_LO), 0.0, 1.0))
+    ctx.reports["spt_agreement"] = {"building_iou": round(iou, 3), "weight_factor": round(w, 2)}
+    return w
+
+
 def _ramp(x, lo, hi, vlo, vhi):
     t = np.clip((np.asarray(x, np.float64) - lo) / (hi - lo), 0.0, 1.0)
     return vlo + t * (vhi - vlo)
@@ -530,10 +549,39 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     sig = df["sigma_u"].to_numpy(); wid = df["width"].to_numpy(); flat = df["flat"].to_numpy(); st = df["straight"].to_numpy()
     cov = df["cover"].to_numpy(); h = df["height_m"].to_numpy(); L = df["length_m"].to_numpy()
+    # one-class self-calibration from this file's clearest walls (tolerances only widen):
+    # clearly thin + long walls show how flat/straight walls are here; clearly flat + straight walls
+    # show how wide walls look here (drone smear, sensor noise)
+    thin_r = list(C.FENCE_V_THIN[mod]); flat_r = list(C.FENCE_V_FLAT); str_r = list(C.FENCE_V_STRAIGHT)
+    plant_ok = np.nan_to_num(df["plant"].to_numpy(), nan=9.0) < C.FENCE_V_PLANT_MIN
+    base_ok = (L >= C.FENCE_CALIB_MIN_LEN_M) & plant_ok
+    is_thin = np.nan_to_num(wid, nan=9.0) <= thin_r[0]
+    is_flat = np.nan_to_num(flat, nan=9.0) <= flat_r[0]
+    is_str = np.nan_to_num(st, nan=9.0) <= str_r[0]
+    calib = {}
+
+    def widen(r, vals, anchors, cap):
+        if anchors.sum() < C.FENCE_CALIB_MIN_N:
+            return r
+        v75 = min(float(np.nanpercentile(vals[anchors], 75)), cap * r[0])
+        if v75 > r[0]:
+            r = [v75, r[1] + (v75 - r[0]), r[2], r[3]]
+        return r
+
+    a_f = base_ok & is_thin & is_str            # sure walls by width and line -> how flat are walls here
+    a_s = base_ok & is_thin & is_flat           # -> how straight
+    a_w = base_ok & is_flat & is_str            # -> how wide
+    calib.update(anchors_flat=int(a_f.sum()), anchors_straight=int(a_s.sum()), anchors_width=int(a_w.sum()))
+    flat_r = widen(flat_r, flat, a_f, C.FENCE_CALIB_MAX_FACTOR)
+    str_r = widen(str_r, st, a_s, C.FENCE_CALIB_MAX_FACTOR)
+    thin_r = widen(thin_r, wid, a_w, C.FENCE_CALIB_MAX_WIDTH_FACTOR)
+    calib.update(thin=[round(x, 3) for x in thin_r[:2]], flat=[round(x, 3) for x in flat_r[:2]],
+                 straight=[round(x, 3) for x in str_r[:2]])
+    ctx.reports["fence_calibration"] = calib
     votes = {
-        "thin": np.where(np.isfinite(wid), _ramp(wid, *C.FENCE_V_THIN[mod]), -1.0),
-        "flat_top": np.where(np.isfinite(flat), _ramp(flat, *C.FENCE_V_FLAT), 0.0),
-        "straight": np.where(np.isfinite(st), _ramp(st, *C.FENCE_V_STRAIGHT), 0.0),
+        "thin": np.where(np.isfinite(wid), _ramp(wid, *thin_r), -1.0),
+        "flat_top": np.where(np.isfinite(flat), _ramp(flat, *flat_r), 0.0),
+        "straight": np.where(np.isfinite(st), _ramp(st, *str_r), 0.0),
         "covered": np.where(np.isfinite(cov), _ramp(cov, *C.FENCE_V_COVER), -1.0),
         "low_wall": np.where((h < C.FENCE_LOW_WALL_M) & (L < C.FENCE_LOW_WALL_MIN_LEN_M), C.FENCE_LOW_WALL_SCORE, 0.0),
         "plant": np.where(df["plant"].to_numpy() >= C.FENCE_V_PLANT_MIN, C.FENCE_V_PLANT_SCORE, 0.0),
@@ -543,7 +591,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     }
     spt = df["spt"].to_numpy()
     if np.isfinite(spt).any():
-        w = C.FENCE_SPT_WEIGHT[mod]
+        w = C.FENCE_SPT_WEIGHT[mod] * spt_agreement(ctx)
         votes["spt"] = np.where(np.isfinite(spt), w * np.clip(logit(np.clip(spt, 1e-3, 1 - 1e-3)), *C.FENCE_SPT_CLIP), 0.0)
     total = np.sum(list(votes.values()), axis=0)
     # groups joined by bridges: length-weighted decision
