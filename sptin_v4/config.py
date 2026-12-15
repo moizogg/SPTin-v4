@@ -411,6 +411,7 @@ FENCE_BSIDE_M = 0.6               # a building this close on either side (>= FEN
 FENCE_SLAB_MIN_HALF_M = 0.2       # points within max(this, 2 sigma_u) + smear of the crest line are the wall
 FENCE_SLAB_SMEAR_M = {"airborne_lidar": 0.1, "uav_photogrammetry": 0.35}
 FENCE_SLAB_ABOVE_M = 0.2
+FENCE_ZONE_HALF_M = {"airborne_lidar": 0.4, "uav_photogrammetry": 1.0}   # accepted walls take raised points this far from their line
 FENCE_DETECTOR_OLD = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
 # On lidar a thin fence's colour comes from the photo of what is behind it, and chain-link scatters

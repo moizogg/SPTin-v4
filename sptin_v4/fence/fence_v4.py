@@ -649,12 +649,16 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         etree = cKDTree(ends)
         angs = np.arctan2(E[:, 3] - E[:, 1], E[:, 2] - E[:, 0]) % np.pi
         done = set()
+        why_c = {"pairs": 0, "same_piece": 0, "angle": 0, "offset": 0, "no_points": 0, "empty_gap": 0}
         for i_, j_ in etree.query_pairs(C.FENCE_CONT_MAX_M):
             a_, b_ = int(own[i_]), int(own[j_])
-            if a_ == b_ or find(a_) == find(b_) or (a_, b_) in done:
+            if a_ == b_ or (a_, b_) in done:
+                why_c["same_piece"] += 1
                 continue
+            why_c["pairs"] += 1
             da = abs(angs[a_] - angs[b_]); da = min(da, np.pi - da)
             if np.degrees(da) > C.FENCE_CONT_MAX_ANGLE_DEG:
+                why_c["angle"] += 1
                 continue
             p0, q0 = ends[i_], ends[j_]
             gl = float(np.hypot(*(q0 - p0)))
@@ -664,10 +668,12 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
             dq = q0 - p0
             lat = abs(tdir[0] * dq[1] - tdir[1] * dq[0])
             if lat > C.FENCE_CONT_MAX_OFFSET_M:
+                why_c["offset"] += 1
                 continue
             tb = (q0 - p0) / gl; nb_ = np.array([-tb[1], tb[0]])
             ii = np.array(tree.query_ball_point((p0 + q0) / 2, gl / 2 + C.FENCE_CONT_LINE_M), dtype=np.int64)
             if ii.size == 0:
+                why_c["no_points"] += 1
                 continue
             d = np.column_stack([px[ii], py[ii]]) - p0
             sv_, uv_ = d @ tb, d @ nb_
@@ -675,12 +681,14 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
             nbins = max(1, int(np.ceil(gl / C.FENCE_XSEC_BIN_M)))
             hit = np.zeros(nbins, bool)
             hit[np.clip((sv_[on] / gl * nbins).astype(int), 0, nbins - 1)] = True
+            if hit.mean() < C.FENCE_CONT_MIN_SHARE:
+                why_c["empty_gap"] += 1
             if hit.mean() >= C.FENCE_CONT_MIN_SHARE:
                 done.add((a_, b_))
                 pairs.append((a_, b_, p0[0] / res - 0.5, p0[1] / res - 0.5, q0[0] / res - 0.5, q0[1] / res - 0.5))
                 parent[find(a_)] = find(b_)
                 n_cont += 1
-    ctx.reports["fence_continuity_joins"] = n_cont
+    ctx.reports["fence_continuity_joins"] = {"joins": n_cont, **(why_c if fidx.size > 1 else {})}
     # point assignment from the cross-section slab
     lab = np.zeros(pool.size, np.uint8)
     for i in range(n):
@@ -713,6 +721,27 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         inside = ((sv >= 0) & (sv <= Lb) & (np.abs(uv) <= C.FENCE_SLAB_MIN_HALF_M + smear)
                   & (hp[idx] <= hmax + C.FENCE_SLAB_ABOVE_M) & (vt[idx] < C.FENCE_V_PLANT_MIN))
         lab[idx[inside] ] = np.where(lab[idx[inside]] == 0, C.CLS_FENCE, lab[idx[inside]])
+    # wall zone for accepted walls (drone walls are wide smeared skins): every raised point within the
+    # wall's half-width + smear of its accepted lines and joins, no higher than the local top, not plant-like
+    acc = np.zeros(grid.shape, bool)
+    for i in np.flatnonzero(is_fence):
+        x0, y0, x1, y1, _ = S[i]
+        rr, cc = draw_line(int(y0), int(x0), int(y1), int(x1))
+        acc[rr, cc] = True
+    for a_, b_, pxa, pya, qxa, qya in pairs:
+        if is_fence[a_] or is_fence[b_]:
+            rr, cc = draw_line(int(round(pya)), int(round(pxa)), int(round(qya)), int(round(qxa)))
+            ok_ = (rr >= 0) & (rr < grid.ny) & (cc >= 0) & (cc < grid.nx)
+            acc[rr[ok_], cc[ok_]] = True
+    if acc.any():
+        half_z = C.FENCE_ZONE_HALF_M[mod]
+        zone = ndimage.binary_dilation(acc, structure=np.ones((3, 3), bool), iterations=max(1, int(round(half_z / res))))
+        Hz = np.nan_to_num(R["Hs"], nan=0.0)
+        top_local = ndimage.maximum_filter(np.where(acc, Hz, 0.0), size=2 * max(1, int(round(half_z / res))) + 1)
+        cpool = ctx.cell[pool]
+        zf = zone.ravel()[cpool]
+        add = zf & (lab == 0) & (hp <= top_local.ravel()[cpool] + C.FENCE_SLAB_ABOVE_M) & (vt < C.FENCE_V_PLANT_MIN)
+        lab[add] = C.CLS_FENCE
     sel = lab > 0
     ctx.labels[pool[sel]] = lab[sel]
     # debug raster: segment lines coloured by decision
