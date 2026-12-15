@@ -17,6 +17,34 @@ from sptin_v4 import config as C
 from tests.test_phase6 import class1_gallery, overview
 
 
+def fence_debug_picture(ctx, lab, out):
+    """Wall centre lines coloured by the rule that dropped them, over the colour image."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    from scipy import ndimage
+    dbg = ctx.rasters.get("fence_debug")
+    if dbg is None:
+        return
+    cols = {1: (1, 1, 0), 2: (1, 0, 0), 3: (1, 0.55, 0), 4: (0, 0.6, 1), 5: (0.7, 0, 1), 6: (0, 1, 1)}
+    names = {1: "kept (wall)", 2: "too thick", 3: "too short", 4: "not straight", 5: "uneven top", 6: "no ground below"}
+    base = ctx.rasters["rgb"].astype(float) / 255 if "rgb" in ctx.rasters else np.dstack([ctx.rasters["hillshade"]] * 3)
+    img = base * 0.55
+    for k, c in cols.items():
+        m = ndimage.binary_dilation(dbg == k)
+        img[m] = c
+    H, W = dbg.shape
+    fig, ax = plt.subplots(figsize=(16, 16 * H / W))
+    ax.imshow(img, origin="lower")
+    ax.legend(handles=[Patch(color=cols[k], label=names[k]) for k in cols], loc="lower right", fontsize=10)
+    ax.axis("off")
+    fig.tight_layout()
+    fig.savefig(out, dpi=80)
+    plt.close(fig)
+    cnt = {names[k]: int((dbg == k).sum()) for k in cols}
+    print("wall centre-line cells by reason:", cnt)
+    print("saved", out)
+
+
 def run_phase7(ctx):
     """Vegetation votes, fences, then the final vegetation decision. Returns the class array."""
     from sptin_v4.fence.fence_v4 import run_fences
@@ -49,6 +77,7 @@ def main(path):
     out = os.path.join(ctx.out_dir, f"phase7_overview{tag}.png")
     overview(ctx, lab, out)
     print("saved", out)
+    fence_debug_picture(ctx, lab, os.path.join(ctx.out_dir, f"fence_debug{tag}.png"))
     class1_gallery(ctx, lab, cands, os.path.join(ctx.out_dir, f"class1_gallery_p7{tag}.png"))
     print("PHASE 7 PASS")
 

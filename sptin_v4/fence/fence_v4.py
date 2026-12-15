@@ -87,8 +87,20 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     raised = hmax >= C.FENCE_SEED_MIN_HMAX
     # close one-cell gaps (sparse lidar fences, drone holes), never across more than ~2 cells
     raised = ndimage.binary_closing(raised, structure=np.ones((3, 3), bool)) | raised
-    half_w = ndimage.distance_transform_edt(raised) * res           # metres to the nearest edge
-    skel = skeletonize(raised)
+    band = C.FENCE_RIDGE_BAND_M[ctx.modality] if isinstance(C.FENCE_RIDGE_BAND_M, dict) else C.FENCE_RIDGE_BAND_M
+    if band > 0:
+        # judge thickness on the wall TOP: cells within the band below the highest point nearby.
+        # Drone walls look 1-2 m wide from above (smeared skin, mangers, steps, piles along them),
+        # but their top is a narrow ridge; heaps and bushes have rounded tops, cars broad flat ones.
+        kt = 2 * max(1, int(round(C.FENCE_RIDGE_WIN_M / res))) + 1
+        hm = np.where(raised & np.isfinite(hmax), hmax, -np.inf)
+        local_top = ndimage.maximum_filter(hm, size=kt)
+        mask = raised & (hm >= local_top - band)
+        mask = ndimage.binary_closing(mask, structure=np.ones((3, 3), bool)) & raised | mask
+    else:
+        mask = raised
+    half_w = ndimage.distance_transform_edt(mask) * res             # metres to the nearest edge
+    skel = skeletonize(mask)
     half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
     thin = skel & (half_w <= half)
     # cut at junctions so a wall is judged on its own straight run
@@ -121,6 +133,15 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     lut = np.zeros(n + 1, bool)
     lut[1:] = keep
     centre = lut[lab]
+    # debug raster: why each centre-line cell was dropped (first failing rule), 0 = no skeleton
+    # 1 kept, 2 too thick, 3 too short, 4 not straight, 5 uneven top, 6 does not reach the ground
+    why = np.zeros(n + 1, np.uint8)
+    why[1:] = np.select([keep, length < C.FENCE_PIECE_MIN_M,
+                         ~((lin >= C.FENCE_MIN_LINEARITY) | (length < 2 * C.FENCE_PIECE_MIN_M)),
+                         top_std > C.FENCE_MAX_TOP_STD_M, base > C.FENCE_MAX_BASE_HAG], [1, 3, 4, 5, 6], 1)
+    dbg = np.where(skel, 2, 0).astype(np.uint8)
+    dbg[pieces] = why[lab[pieces]]
+    ctx.rasters["fence_debug"] = dbg
     ctx.reports["fence_seed_pass"] = {
         "skeleton_cells": int(skel.sum()), "thin_share": round(float(thin.sum() / max(skel.sum(), 1)), 3),
         "pieces": int(n), "pieces_kept": int(keep.sum()),
@@ -131,7 +152,8 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     # wall cells = raised cells within the local half-width of a kept centre line
     rad = int(np.ceil(half / res)) + 1
     near = ndimage.binary_dilation(centre, structure=np.ones((3, 3), bool), iterations=rad)
-    wall = near & raised & (half_w <= half + res)
+    skirt = C.FENCE_SKIRT_M if band > 0 else res
+    wall = near & raised & (ndimage.distance_transform_edt(raised) * res <= half + skirt)
     return cand, wall
 
 
