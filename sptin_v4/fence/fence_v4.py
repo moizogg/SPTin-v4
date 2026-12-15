@@ -589,6 +589,50 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     is_fence = ~too_small & ~bwall & (g_score > 0)
     decision = np.where(bwall, "building_wall", np.where(too_small, "too_small",
                         np.where(is_fence, "fence", np.where(votes["hedge"] < 0, "hedge_veto", "rejected"))))
+    # continuity: accepted fence pieces in line are joined over a longer gap when the gap still holds
+    # points on the line (a sparse chain-link mesh); a gate or driveway gap is empty
+    pairs = list(R["pairs"])
+    n_cont = 0
+    fidx = np.flatnonzero(is_fence)
+    if fidx.size > 1:
+        Ef = E[fidx]
+        ends = np.concatenate([Ef[:, 0:2], Ef[:, 2:4]])
+        own = np.concatenate([fidx, fidx])
+        etree = cKDTree(ends)
+        angs = np.arctan2(E[:, 3] - E[:, 1], E[:, 2] - E[:, 0]) % np.pi
+        done = set()
+        for i_, j_ in etree.query_pairs(C.FENCE_CONT_MAX_M):
+            a_, b_ = int(own[i_]), int(own[j_])
+            if a_ == b_ or find(a_) == find(b_) or (a_, b_) in done:
+                continue
+            da = abs(angs[a_] - angs[b_]); da = min(da, np.pi - da)
+            if np.degrees(da) > C.FENCE_CONT_MAX_ANGLE_DEG:
+                continue
+            p0, q0 = ends[i_], ends[j_]
+            gl = float(np.hypot(*(q0 - p0)))
+            if gl < res:
+                continue
+            tdir = np.array([np.cos(angs[a_]), np.sin(angs[a_])])
+            dq = q0 - p0
+            lat = abs(tdir[0] * dq[1] - tdir[1] * dq[0])
+            if lat > C.FENCE_CONT_MAX_OFFSET_M:
+                continue
+            tb = (q0 - p0) / gl; nb_ = np.array([-tb[1], tb[0]])
+            ii = np.array(tree.query_ball_point((p0 + q0) / 2, gl / 2 + C.FENCE_CONT_LINE_M), dtype=np.int64)
+            if ii.size == 0:
+                continue
+            d = np.column_stack([px[ii], py[ii]]) - p0
+            sv_, uv_ = d @ tb, d @ nb_
+            on = (sv_ >= 0) & (sv_ <= gl) & (np.abs(uv_) <= C.FENCE_CONT_LINE_M) & (hp[ii] >= C.FENCE_MIN_HEIGHT_M)
+            nbins = max(1, int(np.ceil(gl / C.FENCE_XSEC_BIN_M)))
+            hit = np.zeros(nbins, bool)
+            hit[np.clip((sv_[on] / gl * nbins).astype(int), 0, nbins - 1)] = True
+            if hit.mean() >= C.FENCE_CONT_MIN_SHARE:
+                done.add((a_, b_))
+                pairs.append((a_, b_, p0[0] / res - 0.5, p0[1] / res - 0.5, q0[0] / res - 0.5, q0[1] / res - 0.5))
+                parent[find(a_)] = find(b_)
+                n_cont += 1
+    ctx.reports["fence_continuity_joins"] = n_cont
     # point assignment from the cross-section slab
     lab = np.zeros(pool.size, np.uint8)
     for i in range(n):
@@ -604,7 +648,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         inside &= ~((du > core) & (vt[idx] >= C.FENCE_V_PLANT_MIN))      # a bush beside the wall stays a bush
         lab[idx[inside]] = C.CLS_FENCE if decision[i] == "fence" else C.CLS_BUILDING
     # bridges inherit their group's decision
-    for a_, b_, pxa, pya, qxa, qya in R["pairs"]:
+    for a_, b_, pxa, pya, qxa, qya in pairs:
         if not (is_fence[a_] or is_fence[b_]):
             continue
         p0 = np.array([(pxa + 0.5) * res, (pya + 0.5) * res]); q0 = np.array([(qxa + 0.5) * res, (qya + 0.5) * res])

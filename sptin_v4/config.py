@@ -394,6 +394,11 @@ FENCE_V_PLANT_SCORE = -1.5
 FENCE_HEDGE_MIN_WIDTH = 0.35      # green / porous only vetoes when the crest is not paper-thin (chain-link)
 FENCE_SPT_WEIGHT = {"airborne_lidar": 1.0, "uav_photogrammetry": 0.3}
 FENCE_SPT_CLIP = (-0.5, 1.5)
+FENCE_CONT_MAX_M = 6.0            # accepted fence pieces in line are joined over gaps up to this ...
+FENCE_CONT_MAX_ANGLE_DEG = 10.0
+FENCE_CONT_MAX_OFFSET_M = 0.4
+FENCE_CONT_LINE_M = 0.3           # ... when this close to the line ...
+FENCE_CONT_MIN_SHARE = 0.5        # ... at least this share of 0.5 m slices of the gap hold a point >= FENCE_MIN_HEIGHT_M
 FENCE_JOIN_M = 0.8                # segments meeting at a corner / T-junction (an end this close) form one wall
 FENCE_BELOW_ROOF_M = 0.5          # a wall along a roof whose crest is more than this below the roof is a compound wall
 FENCE_BSIDE_M = 0.6               # a building this close on either side (>= FENCE_PARAPET_ROOF_FRAC of the length) = building wall
