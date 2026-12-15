@@ -43,8 +43,10 @@ def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     cand = ((~ctx.is_ground) & (ctx.labels == 0)
             & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
     bf = ctx.rasters.get("bldg_final")
+    shield_n = 0
     if bf is not None and bf.any():
         shield = ndimage.distance_transform_edt(bf == 0) * res <= C.FENCE_ROOF_SHIELD_M
+        shield_n = int((cand & shield.ravel()[ctx.cell]).sum())
         cand &= ~shield.ravel()[ctx.cell]
     ci = np.flatnonzero(cand)
     shape = grid.shape
@@ -94,6 +96,16 @@ def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
             & (lin >= C.FENCE_MIN_LINEARITY) & (along >= C.FENCE_SEED_MIN_ALONG_M)
             & (width <= 2.0 * half)
             & ~((nz_mean >= C.FENCE_CAR_MIN_NZ) & (width >= C.FENCE_CAR_MIN_WIDTH_M)))
+    conds = {"enough_cells": n >= C.FENCE_SEED_MIN_CELLS - 0.5, "tall_enough": hmax >= C.FENCE_SEED_MIN_HMAX,
+             "reaches_ground": base <= C.FENCE_MAX_BASE_HAG, "even_top": h_std <= C.FENCE_MAX_TOP_STD_M,
+             "straight": lin >= C.FENCE_MIN_LINEARITY, "long_enough": along >= C.FENCE_SEED_MIN_ALONG_M,
+             "thin": width <= 2.0 * half}
+    tall = occ & (hmax >= C.FENCE_SEED_MIN_HMAX)
+    if tall.any():
+        ctx.reports["fence_seed_pass"] = {k: round(float(np.mean(v[tall])), 3) for k, v in conds.items()}
+        ctx.reports["fence_seed_pass"].update(width_median_m=round(float(np.median(width[tall])), 2),
+                                              straight_median=round(float(np.median(lin[tall])), 2),
+                                              cells_tall=int(tall.sum()), shielded_points=int(shield_n))
     rescue = max(1, int(round(C.FENCE_CORNER_RESCUE_M / res)))
     ribbon = ndimage.binary_dilation(seed, iterations=rescue) & occ
     return cand, ribbon
