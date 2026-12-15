@@ -110,7 +110,8 @@ def run_phase7(ctx):
 
 
 def main(path):
-    from tests.p5_cache import context_after_phase5
+    from tests.p5_cache import apply_overrides, context_after_phase5
+    apply_overrides()
     C.VEG_KEEP_CONTRIB = True
     tag = "_nodales" if os.environ.get("NO_DALES") else ""
     ctx, cands = context_after_phase5(path, tag)

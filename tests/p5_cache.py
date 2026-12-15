@@ -70,3 +70,23 @@ def context_after_phase5(path, tag=""):
     except (OSError, MemoryError) as e:
         print("phases 1-5: could not save session cache:", e)
     return ctx, cands
+
+
+def apply_overrides():
+    """SPTIN_SET="NAME=value;NAME2=value" overrides config values for one run (values parsed as Python
+    literals; dict settings with per-sensor values are set for every sensor)."""
+    import ast
+    from sptin_v4 import config as C
+    spec = os.environ.get("SPTIN_SET", "").strip()
+    if not spec:
+        return
+    for part in spec.split(";"):
+        if "=" not in part:
+            continue
+        k, v = (x.strip() for x in part.split("=", 1))
+        val = ast.literal_eval(v)
+        old = getattr(C, k)
+        if isinstance(old, dict) and not isinstance(val, dict):
+            val = {kk: val for kk in old}
+        setattr(C, k, val)
+        print(f"override {k} = {val}")

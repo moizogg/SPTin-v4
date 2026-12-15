@@ -169,7 +169,8 @@ def main(path):
     C.VEG_KEEP_CONTRIB = True
     if os.environ.get("VEG_PRIOR"):
         C.VEG_PRIOR = float(os.environ["VEG_PRIOR"])
-    from tests.p5_cache import context_after_phase5
+    from tests.p5_cache import apply_overrides, context_after_phase5
+    apply_overrides()
     tag = "_nodales" if os.environ.get("NO_DALES") else ""
     ctx, cands = context_after_phase5(path, tag)
     lab = run_phase6(ctx)
