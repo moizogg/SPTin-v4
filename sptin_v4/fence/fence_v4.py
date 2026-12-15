@@ -526,8 +526,8 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
             flat = straight = np.nan
             if okb.sum() >= 3:
                 xs = (np.flatnonzero(okb) + 0.5) * L / nb
-                cf = np.polyfit(xs, crest[okb], 1)
-                flat = 1.4826 * float(np.median(np.abs(crest[okb] - np.polyval(cf, xs))))
+                # typical jump between neighbouring slices: a stepped wall jumps once, a bush top everywhere
+                flat = float(np.median(np.abs(np.diff(crest[okb]))))
                 straight = float(np.sqrt(np.mean((cu[okb] - off) ** 2)))
             j = idx[top]
             feats.update(width=float(np.nanmedian(wk)) if np.isfinite(wk).any() else np.nan)
@@ -556,7 +556,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     # one-class self-calibration from this file's clearest walls (tolerances only widen):
     # clearly thin + long walls show how flat/straight walls are here; clearly flat + straight walls
     # show how wide walls look here (drone smear, sensor noise)
-    thin_r = list(C.FENCE_V_THIN[mod]); flat_r = list(C.FENCE_V_FLAT); str_r = list(C.FENCE_V_STRAIGHT)
+    thin_r = list(C.FENCE_V_THIN[mod]); flat_r = list(C.FENCE_V_FLAT[mod]); str_r = list(C.FENCE_V_STRAIGHT[mod])
     plant_ok = np.nan_to_num(df["plant"].to_numpy(), nan=9.0) < C.FENCE_V_PLANT_MIN
     base_ok = (L >= C.FENCE_CALIB_MIN_LEN_M) & plant_ok
     is_thin = np.nan_to_num(wid, nan=9.0) <= thin_r[0]
@@ -633,6 +633,8 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     g_score = (pd.Series(total * L).groupby(grp).transform("sum") / pd.Series(L).groupby(grp).transform("sum")).to_numpy()
     touch = df["bside"].to_numpy() > 0
     min_len = np.where(touch, C.FENCE_MIN_LENGTH_TOUCH_M, C.FENCE_MIN_LENGTH_M)
+    # a short piece with strong wall evidence is still a wall
+    min_len = np.where(g_score >= C.FENCE_STRONG_SCORE, np.minimum(min_len, C.FENCE_STRONG_MIN_LEN_M), min_len)
     # along a roof edge AND reaching about roof height = the building's own wall/parapet (6);
     # a compound wall built against a house is lower than its roof and stays a wall (20)
     rh = df["roof_h"].to_numpy() if "roof_h" in df.columns else np.full(n, np.nan)

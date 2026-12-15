@@ -383,8 +383,12 @@ FENCE_XSEC_CREST_FRAC = 0.85      # width is measured on points >= this share of
 FENCE_XSEC_WIDTH_WIN_M = 0.8      # ... within this distance of the slice's crest line (10th-90th percentile spread)
 FENCE_V_THIN = {"airborne_lidar": (0.35, 0.9, 1.5, -2.0),        # crest width: wall/fence narrow, hedge/shrub wide
                 "uav_photogrammetry": (0.5, 1.1, 1.5, -2.0)}     # drone crests are smeared wider
-FENCE_V_FLAT = (0.06, 0.25, 1.0, -1.5)       # crest height scatter along the wall after a linear trend
-FENCE_V_STRAIGHT = (0.08, 0.25, 0.5, -1.0)   # RMS wander of the crest line
+FENCE_V_FLAT = {"airborne_lidar": (0.04, 0.15, 1.0, -1.5),           # median crest jump between 0.5 m slices
+                "uav_photogrammetry": (0.08, 0.25, 1.0, -1.5)}     # (a stepped wall jumps once, a bush everywhere)
+FENCE_V_STRAIGHT = {"airborne_lidar": (0.08, 0.25, 0.5, -1.0),       # RMS wander of the crest line
+                    "uav_photogrammetry": (0.12, 0.35, 0.5, -1.0)}
+FENCE_STRONG_SCORE = 1.5          # pieces scoring at least this ...
+FENCE_STRONG_MIN_LEN_M = 1.5      # ... need only this length
 FENCE_V_COVER = (0.4, 0.8, -1.0, 0.5)        # share of 0.5 m bins with a top
 FENCE_LOW_WALL_M = 1.0            # walls lower than this ...
 FENCE_LOW_WALL_MIN_LEN_M = 4.0    # ... need this length, else
