@@ -362,7 +362,10 @@ FENCE_CAND_MAX_HAG = 3.8
 FENCE_ROOF_SHIELD_M = 0.3         # Phase 5 already labels facades; a wide margin here hid compound walls that touch houses (V3.3 used 0.9)
 FENCE_DETECTOR = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
-FENCE_FOLIAGE_SHIELD = True
+# On lidar a thin fence's colour comes from the photo of what is behind it, and chain-link scatters
+# like foliage, so the colour/fluffy shields and the raw-ExG segment check are drone-only; lidar hedges
+# are still vetoed by the thick + green / porous hedge test.
+FENCE_FOLIAGE_SHIELD = {"airborne_lidar": False, "uav_photogrammetry": True}
 FENCE_SHIELD_EXG = 0.055          # raw ExG at or above this = green leaf, never wall
 FENCE_SHIELD_SCATTER = 0.28       # fluffy plant volume: scattering at or above this ...
 FENCE_SHIELD_PLANT = 1.0          # ... and plant score (log-odds) at or above this

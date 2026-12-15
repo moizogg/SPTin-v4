@@ -43,7 +43,8 @@ def fence_candidates(ctx: PipelineContext) -> np.ndarray:
     cand = ((~ctx.is_ground) & (ctx.labels == 0)
             & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
     f = ctx.feats
-    if C.FENCE_FOLIAGE_SHIELD:
+    shield_on = C.FENCE_FOLIAGE_SHIELD[ctx.modality] if isinstance(C.FENCE_FOLIAGE_SHIELD, dict) else C.FENCE_FOLIAGE_SHIELD
+    if shield_on:
         if "exg" in f and np.isfinite(f["exg"]).any():
             cand &= ~(np.nan_to_num(f["exg"], nan=-1.0) >= C.FENCE_SHIELD_EXG)
         vt = f.get("veg_total")
@@ -346,8 +347,10 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     hedge = (thick >= C.HEDGE_MIN_THICK_M) & (green | porous)
     mesh = (thick <= C.MESH_MAX_THICK_M) & ~green
     veto = np.where(hedge & ~mesh, C.HEDGE_VETO_SCORE, 0.0)
-    exg_med = seg_median(f.get("exg"))
-    veto = np.where(np.nan_to_num(exg_med, nan=-1.0) >= C.FENCE_SEG_MAX_EXG, C.HEDGE_VETO_SCORE, veto)
+    shield_on = C.FENCE_FOLIAGE_SHIELD[mod] if isinstance(C.FENCE_FOLIAGE_SHIELD, dict) else C.FENCE_FOLIAGE_SHIELD
+    if shield_on:
+        exg_med = seg_median(f.get("exg"))
+        veto = np.where(np.nan_to_num(exg_med, nan=-1.0) >= C.FENCE_SEG_MAX_EXG, C.HEDGE_VETO_SCORE, veto)
     scores = {
         "goat": np.full(m, C.FENCE_GOAT_SCORE, np.float32),
         "dales": np.clip(logit(dales_f), C.FENCE_DALES_MIN_SCORE, C.SCORE_CLIP) if np.isfinite(dales_f).any() else None,
