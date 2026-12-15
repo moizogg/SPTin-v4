@@ -374,6 +374,32 @@ FENCE_BRIDGE_OPEN_MAX_M = 1.0     # longest gap joined across open ground (gates
 FENCE_BRIDGE_MAX_ANGLE_DEG = 12.0
 FENCE_BRIDGE_MAX_OFFSET_M = 0.5
 FENCE_BRIDGE_RAISED_FRAC = 0.4    # gap counts as raised when its median height >= this share of the lower wall
+# --- step 2: cross-section judge (votes start at 0; ramps are (lo, hi, value_at_lo, value_at_hi)) ---
+FENCE_XSEC_HALF_M = 1.2           # points this far across a segment are looked at
+FENCE_XSEC_TOP_FRAC = 0.6         # top band: HAG >= this share of the crest height
+FENCE_XSEC_MIN_PTS = 12           # fewer top-band points: no cross-section (thin vote -1)
+FENCE_XSEC_BIN_M = 0.5            # bins along the wall for crest flatness / straightness / coverage
+FENCE_XSEC_CREST_FRAC = 0.85      # width is measured on points >= this share of the slice's crest height ...
+FENCE_XSEC_WIDTH_WIN_M = 0.8      # ... within this distance of the slice's crest line (10th-90th percentile spread)
+FENCE_V_THIN = {"airborne_lidar": (0.35, 0.9, 1.5, -2.0),        # crest width: wall/fence narrow, hedge/shrub wide
+                "uav_photogrammetry": (0.5, 1.1, 1.5, -2.0)}     # drone crests are smeared wider
+FENCE_V_FLAT = (0.06, 0.25, 1.0, -1.5)       # crest height scatter along the wall after a linear trend
+FENCE_V_STRAIGHT = (0.08, 0.25, 0.5, -1.0)   # RMS wander of the crest line
+FENCE_V_COVER = (0.4, 0.8, -1.0, 0.5)        # share of 0.5 m bins with a top
+FENCE_LOW_WALL_M = 1.0            # walls lower than this ...
+FENCE_LOW_WALL_MIN_LEN_M = 4.0    # ... need this length, else
+FENCE_LOW_WALL_SCORE = -1.0
+FENCE_V_PLANT_MIN = 1.5           # median plant score at or above this = plant-like top
+FENCE_V_PLANT_SCORE = -1.5
+FENCE_HEDGE_MIN_WIDTH = 0.35      # green / porous only vetoes when the crest is not paper-thin (chain-link)
+FENCE_SPT_WEIGHT = {"airborne_lidar": 1.0, "uav_photogrammetry": 0.3}
+FENCE_SPT_CLIP = (-0.5, 1.5)
+FENCE_JOIN_M = 0.8                # segments meeting at a corner / T-junction (an end this close) form one wall
+FENCE_BELOW_ROOF_M = 0.5          # a wall along a roof whose crest is more than this below the roof is a compound wall
+FENCE_BSIDE_M = 0.6               # a building this close on either side (>= FENCE_PARAPET_ROOF_FRAC of the length) = building wall
+FENCE_SLAB_MIN_HALF_M = 0.2       # points within max(this, 2 sigma_u) + smear of the crest line are the wall
+FENCE_SLAB_SMEAR_M = {"airborne_lidar": 0.1, "uav_photogrammetry": 0.35}
+FENCE_SLAB_ABOVE_M = 0.2
 FENCE_DETECTOR_OLD = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
 # On lidar a thin fence's colour comes from the photo of what is behind it, and chain-link scatters

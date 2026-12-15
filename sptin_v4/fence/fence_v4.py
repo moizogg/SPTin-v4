@@ -152,6 +152,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
         centre[rr, cc] = True
         S.append((x0, y0, x1, y1, h))
     n_bridged = 0
+    pairs = []
     if len(S) > 1:
         P = np.array(S, dtype=np.float64)
         ang = np.arctan2(P[:, 3] - P[:, 1], P[:, 2] - P[:, 0]) % np.pi
@@ -180,6 +181,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
             if gap <= C.FENCE_BRIDGE_OPEN_MAX_M or raised:
                 bridge[rr, cc] = True
                 n_bridged += 1
+                pairs.append((int(a), int(b), float(p[0]), float(p[1]), float(q[0]), float(q[1])))
     centre_all = centre | bridge
     half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
     rad = max(1, int(np.ceil(half / res)))
@@ -191,6 +193,7 @@ def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     dbg[bridge & ~centre] = 3
     ctx.rasters["fence_debug"] = dbg
     ctx.reports["fence_debug_legend"] = {1: "wall line", 2: "crest, no line", 3: "bridged gap"}
+    ctx.fence_ridge = {"segs": np.array(S, np.float64).reshape(-1, 5), "pairs": pairs, "Hs": Hs}
     ctx.reports["fence_seed_pass"] = {"crest_cells": int(crest.sum()), "lines": len(S), "bridges": n_bridged,
                                       "line_cells": int(centre.sum()), "bridge_cells": int((bridge & ~centre).sum())}
     return cand, wall
@@ -410,12 +413,245 @@ def absorb_wall_fringe(ctx: PipelineContext) -> int:
     return int(cand.sum())
 
 
+def _ramp(x, lo, hi, vlo, vhi):
+    t = np.clip((np.asarray(x, np.float64) - lo) / (hi - lo), 0.0, 1.0)
+    return vlo + t * (vhi - vlo)
+
+
+def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
+    """Step 2: judge every straight crest segment by its cross-section and assign points from it.
+
+    Points near a segment are expressed in wall coordinates: s along it, u across it, height. From the
+    top band (HAG >= 60 % of the crest height): thinness sigma_u (wall/fence narrow, hedge or shrub
+    line wide), crest flatness along s, straightness of the crest line, coverage of the top along s.
+    Votes start at 0 (a segment must earn class 20). Segments joined by bridges are decided together
+    (length-weighted). Accepted walls take the points inside their cross-section slab; a segment along
+    a roof edge is a building wall (6)."""
+    from scipy.spatial import cKDTree
+    R = getattr(ctx, "fence_ridge", None)
+    grid = ctx.grid
+    res = grid.res
+    mod = ctx.modality
+    if R is None or len(R["segs"]) == 0:
+        ctx.reports["fence_decisions"] = {}
+        ctx.reports["n_fence_points"] = 0
+        return pd.DataFrame()
+    S = R["segs"]
+    n = len(S)
+    pool = np.flatnonzero((~ctx.is_ground) & (ctx.labels == 0) & (ctx.hag >= C.FENCE_POINT_MIN_HAG)
+                          & (ctx.hag <= C.FENCE_RIDGE_MAX_HAG + 0.5))
+    if pool.size == 0:
+        ctx.reports["fence_decisions"] = {}
+        ctx.reports["n_fence_points"] = 0
+        return pd.DataFrame()
+    px = ctx.xyz[pool, 0] - grid.x0
+    py = ctx.xyz[pool, 1] - grid.y0
+    tree = cKDTree(np.column_stack([px, py]))
+    hp = ctx.hag[pool]
+    f = ctx.feats
+    vt = np.nan_to_num(f.get("veg_total", np.zeros(ctx.n))[pool], nan=0.0)
+    gr = f.get("exg_rel")
+    gr = np.nan_to_num(gr[pool], nan=0.0) if gr is not None else np.zeros(pool.size)
+    mr = f.get("multi_return")
+    mr = np.nan_to_num(mr[pool], nan=0.0) if (mr is not None and mod == "airborne_lidar") else None
+    pf = ctx.probs.get("dales_fence")
+    pf = pf[pool] if pf is not None else None
+    bf = ctx.rasters.get("bldg_final", np.zeros(grid.shape, np.uint8)) > 0
+    ndsm = ctx.rasters["ndsm"]
+    smear = C.FENCE_SLAB_SMEAR_M[mod]
+    U = C.FENCE_XSEC_HALF_M
+    rows = []
+    members = []
+    for i in range(n):
+        x0, y0, x1, y1, h = S[i]
+        a = np.array([(x0 + 0.5) * res, (y0 + 0.5) * res]); b = np.array([(x1 + 0.5) * res, (y1 + 0.5) * res])
+        L = float(np.hypot(*(b - a)))
+        t = (b - a) / max(L, 1e-6)
+        nrm = np.array([-t[1], t[0]])
+        mid = (a + b) / 2
+        idx = np.array(tree.query_ball_point(mid, L / 2 + U + res), dtype=np.int64)
+        feats = dict(length_m=L, height_m=h, n_pts=0, width=np.nan, sigma_u=np.nan, flat=np.nan, straight=np.nan,
+                     cover=np.nan, green=np.nan, plant=np.nan, porous=np.nan, spt=np.nan, bside=0.0)
+        if idx.size:
+            d = np.column_stack([px[idx], py[idx]]) - a
+            sv = d @ t; uv = d @ nrm
+            ok = (sv >= -res) & (sv <= L + res) & (np.abs(uv) <= U)
+            idx, sv, uv = idx[ok], sv[ok], uv[ok]
+        top = hp[idx] >= C.FENCE_XSEC_TOP_FRAC * h if idx.size else np.zeros(0, bool)
+        if top.any():
+            # the wall's own line: top points near the crest line; neighbours beyond the window are ignored
+            near0 = top & (np.abs(uv) <= C.FENCE_XSEC_WIDTH_WIN_M)
+            off0 = float(np.median(uv[near0])) if near0.any() else 0.0
+            top = top & (np.abs(uv - off0) <= C.FENCE_XSEC_WIDTH_WIN_M)
+        if top.sum() >= C.FENCE_XSEC_MIN_PTS:
+            ut = uv[top]; st = sv[top]; ht = hp[idx][top]
+            off = float(np.median(ut))
+            sig = 1.4826 * float(np.median(np.abs(ut - off)))
+            nb = max(2, int(np.ceil(L / C.FENCE_XSEC_BIN_M)))
+            bi = np.clip((st / max(L, 1e-6) * nb).astype(int), 0, nb - 1)
+            cnt = np.bincount(bi, minlength=nb)
+            cover = float(np.mean(cnt >= 2))
+            crest = np.full(nb, np.nan); cu = np.full(nb, np.nan); wk = np.full(nb, np.nan)
+            for k in np.flatnonzero(cnt >= 2):
+                mk = bi == k
+                crest[k] = np.percentile(ht[mk], 90); cu[k] = np.median(ut[mk])
+                # width near the crest in this slice: points >= 85 % of its top, within the width window
+                tk = mk & (ht >= C.FENCE_XSEC_CREST_FRAC * crest[k]) & (np.abs(ut - cu[k]) <= C.FENCE_XSEC_WIDTH_WIN_M)
+                if tk.sum() >= 3:
+                    wk[k] = float(np.percentile(ut[tk], 90) - np.percentile(ut[tk], 10))
+            okb = np.isfinite(crest)
+            flat = straight = np.nan
+            if okb.sum() >= 3:
+                xs = (np.flatnonzero(okb) + 0.5) * L / nb
+                cf = np.polyfit(xs, crest[okb], 1)
+                flat = 1.4826 * float(np.median(np.abs(crest[okb] - np.polyval(cf, xs))))
+                straight = float(np.sqrt(np.mean((cu[okb] - off) ** 2)))
+            j = idx[top]
+            feats.update(width=float(np.nanmedian(wk)) if np.isfinite(wk).any() else np.nan)
+            feats.update(n_pts=int(top.sum()), sigma_u=sig, flat=flat, straight=straight, cover=cover,
+                         green=float(np.median(gr[j])), plant=float(np.median(vt[j])),
+                         porous=float(np.mean(mr[j])) if mr is not None else np.nan,
+                         spt=float(np.median(pf[j])) if pf is not None else np.nan, off=off)
+        # building on a side (+/- 0.6 m, sampled along the segment)
+        ss = np.linspace(0, L, max(3, int(L / res)))
+        side = []
+        roof_h = []
+        for sgn in (1, -1):
+            q = a[None, :] + ss[:, None] * t[None, :] + sgn * C.FENCE_BSIDE_M * nrm[None, :]
+            ci = np.clip((q[:, 0] / res).astype(int), 0, grid.nx - 1); ri = np.clip((q[:, 1] / res).astype(int), 0, grid.ny - 1)
+            on_b = bf[ri, ci]
+            side.append(float(on_b.mean()))
+            roof_h.append(float(np.median(ndsm[ri, ci][on_b])) if on_b.any() else np.nan)
+        k_b = int(np.argmax(side))
+        feats["bside"] = side[k_b]
+        feats["roof_h"] = roof_h[k_b]
+        rows.append(feats)
+        members.append((idx, sv, uv))
+    df = pd.DataFrame(rows)
+    sig = df["sigma_u"].to_numpy(); wid = df["width"].to_numpy(); flat = df["flat"].to_numpy(); st = df["straight"].to_numpy()
+    cov = df["cover"].to_numpy(); h = df["height_m"].to_numpy(); L = df["length_m"].to_numpy()
+    votes = {
+        "thin": np.where(np.isfinite(wid), _ramp(wid, *C.FENCE_V_THIN[mod]), -1.0),
+        "flat_top": np.where(np.isfinite(flat), _ramp(flat, *C.FENCE_V_FLAT), 0.0),
+        "straight": np.where(np.isfinite(st), _ramp(st, *C.FENCE_V_STRAIGHT), 0.0),
+        "covered": np.where(np.isfinite(cov), _ramp(cov, *C.FENCE_V_COVER), -1.0),
+        "low_wall": np.where((h < C.FENCE_LOW_WALL_M) & (L < C.FENCE_LOW_WALL_MIN_LEN_M), C.FENCE_LOW_WALL_SCORE, 0.0),
+        "plant": np.where(df["plant"].to_numpy() >= C.FENCE_V_PLANT_MIN, C.FENCE_V_PLANT_SCORE, 0.0),
+        "hedge": np.where(((df["green"].to_numpy() >= C.HEDGE_MIN_EXG_REL)
+                           | (np.nan_to_num(df["porous"].to_numpy(), nan=0.0) >= C.HEDGE_MIN_MULTI_RETURN))
+                          & (np.nan_to_num(wid, nan=1.0) >= C.FENCE_HEDGE_MIN_WIDTH), C.HEDGE_VETO_SCORE, 0.0),
+    }
+    spt = df["spt"].to_numpy()
+    if np.isfinite(spt).any():
+        w = C.FENCE_SPT_WEIGHT[mod]
+        votes["spt"] = np.where(np.isfinite(spt), w * np.clip(logit(np.clip(spt, 1e-3, 1 - 1e-3)), *C.FENCE_SPT_CLIP), 0.0)
+    total = np.sum(list(votes.values()), axis=0)
+    # groups joined by bridges: length-weighted decision
+    parent = np.arange(n)
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for a_, b_, *_ in R["pairs"]:
+        ra, rb = find(a_), find(b_)
+        if ra != rb:
+            parent[ra] = rb
+    # corners and T-junctions: an end of one segment within FENCE_JOIN_M of another segment joins them
+    E = np.column_stack([(S[:, 0] + 0.5) * res, (S[:, 1] + 0.5) * res, (S[:, 2] + 0.5) * res, (S[:, 3] + 0.5) * res])
+    if n > 1:
+        ends = np.concatenate([E[:, 0:2], E[:, 2:4]])
+        own = np.concatenate([np.arange(n), np.arange(n)])
+        mids = (E[:, 0:2] + E[:, 2:4]) / 2
+        half = np.hypot(E[:, 2] - E[:, 0], E[:, 3] - E[:, 1]) / 2
+        mt = cKDTree(mids)
+        for e_i, pnt in enumerate(ends):
+            a_ = own[e_i]
+            for b_ in mt.query_ball_point(pnt, float(half.max()) + C.FENCE_JOIN_M):
+                if b_ == a_:
+                    continue
+                p0, p1 = E[b_, 0:2], E[b_, 2:4]
+                v = p1 - p0
+                tt = np.clip(np.dot(pnt - p0, v) / max(np.dot(v, v), 1e-9), 0, 1)
+                if np.hypot(*(p0 + tt * v - pnt)) <= C.FENCE_JOIN_M:
+                    ra, rb = find(a_), find(b_)
+                    if ra != rb:
+                        parent[ra] = rb
+    grp = np.array([find(i) for i in range(n)])
+    g_len = pd.Series(L).groupby(grp).transform("sum").to_numpy()
+    g_score = (pd.Series(total * L).groupby(grp).transform("sum") / pd.Series(L).groupby(grp).transform("sum")).to_numpy()
+    touch = df["bside"].to_numpy() > 0
+    min_len = np.where(touch, C.FENCE_MIN_LENGTH_TOUCH_M, C.FENCE_MIN_LENGTH_M)
+    # along a roof edge AND reaching about roof height = the building's own wall/parapet (6);
+    # a compound wall built against a house is lower than its roof and stays a wall (20)
+    rh = df["roof_h"].to_numpy() if "roof_h" in df.columns else np.full(n, np.nan)
+    bwall = (df["bside"].to_numpy() >= C.FENCE_PARAPET_ROOF_FRAC) & (h >= np.nan_to_num(rh, nan=0.0) - C.FENCE_BELOW_ROOF_M)
+    too_small = (g_len < min_len) | (h < C.FENCE_MIN_HEIGHT_M)
+    is_fence = ~too_small & ~bwall & (g_score > 0)
+    decision = np.where(bwall, "building_wall", np.where(too_small, "too_small",
+                        np.where(is_fence, "fence", np.where(votes["hedge"] < 0, "hedge_veto", "rejected"))))
+    # point assignment from the cross-section slab
+    lab = np.zeros(pool.size, np.uint8)
+    for i in range(n):
+        if decision[i] not in ("fence", "building_wall"):
+            continue
+        idx, sv, uv = members[i]
+        if idx.size == 0:
+            continue
+        off = df.at[i, "off"] if "off" in df.columns and np.isfinite(df.at[i, "off"]) else 0.0
+        core = max(C.FENCE_SLAB_MIN_HALF_M, 0.5 * np.nan_to_num(wid[i], nan=0.4))
+        du = np.abs(uv - off)
+        inside = (du <= core + smear) & (hp[idx] <= h[i] + C.FENCE_SLAB_ABOVE_M)
+        inside &= ~((du > core) & (vt[idx] >= C.FENCE_V_PLANT_MIN))      # a bush beside the wall stays a bush
+        lab[idx[inside]] = C.CLS_FENCE if decision[i] == "fence" else C.CLS_BUILDING
+    # bridges inherit their group's decision
+    for a_, b_, pxa, pya, qxa, qya in R["pairs"]:
+        if not (is_fence[a_] or is_fence[b_]):
+            continue
+        p0 = np.array([(pxa + 0.5) * res, (pya + 0.5) * res]); q0 = np.array([(qxa + 0.5) * res, (qya + 0.5) * res])
+        Lb = float(np.hypot(*(q0 - p0)))
+        if Lb < res:
+            continue
+        tb = (q0 - p0) / Lb; nb_ = np.array([-tb[1], tb[0]])
+        idx = np.array(tree.query_ball_point((p0 + q0) / 2, Lb / 2 + C.FENCE_SLAB_MIN_HALF_M + smear), dtype=np.int64)
+        if idx.size == 0:
+            continue
+        d = np.column_stack([px[idx], py[idx]]) - p0
+        sv, uv = d @ tb, d @ nb_
+        hmax = max(h[a_], h[b_])
+        inside = ((sv >= 0) & (sv <= Lb) & (np.abs(uv) <= C.FENCE_SLAB_MIN_HALF_M + smear)
+                  & (hp[idx] <= hmax + C.FENCE_SLAB_ABOVE_M) & (vt[idx] < C.FENCE_V_PLANT_MIN))
+        lab[idx[inside] ] = np.where(lab[idx[inside]] == 0, C.CLS_FENCE, lab[idx[inside]])
+    sel = lab > 0
+    ctx.labels[pool[sel]] = lab[sel]
+    # debug raster: segment lines coloured by decision
+    code = {"fence": 1, "rejected": 2, "too_small": 3, "building_wall": 4, "hedge_veto": 5}
+    dbg = np.zeros(grid.shape, np.uint8)
+    for i in range(n):
+        x0, y0, x1, y1, _ = S[i]
+        rr, cc = draw_line(int(y0), int(x0), int(y1), int(x1))
+        dbg[rr, cc] = code.get(str(decision[i]), 2)
+    ctx.rasters["fence_debug"] = dbg
+    ctx.reports["fence_debug_legend"] = {1: "fence", 2: "rejected", 3: "too short", 4: "building wall", 5: "hedge"}
+    for k, v in votes.items():
+        df[f"w_{k}"] = v
+    df["total"] = total; df["group_score"] = g_score; df["group_len_m"] = g_len; df["decision"] = decision
+    df.index.name = "seg_id"
+    df.to_csv(os.path.join(ctx.out_dir, "fence_segments.csv"))
+    ctx.reports["fence_decisions"] = {k: int(v) for k, v in df["decision"].value_counts().items()}
+    ctx.reports["n_fence_points"] = int((ctx.labels == C.CLS_FENCE).sum())
+    logger.info("Fences (ridge): %s; %d fence points", ctx.reports["fence_decisions"], ctx.reports["n_fence_points"])
+    return df
+
+
 def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     """Detect wall/fence segments, decide each, label class 20 (or 6 for building walls)."""
     grid = ctx.grid
     res = grid.res
     mod = ctx.modality
     if C.FENCE_DETECTOR == "ridge":
+        detect_wall_ridge(ctx)
+        return decide_ridge_walls(ctx)
+    if C.FENCE_DETECTOR == "ridge_old_votes":
         cand, ribbon = detect_wall_ridge(ctx)
     elif C.FENCE_DETECTOR == "both":
         cand, rib_a = detect_wall_ribbons(ctx)
