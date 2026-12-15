@@ -387,6 +387,10 @@ FENCE_V_FLAT = {"airborne_lidar": (0.04, 0.15, 1.0, -1.5),           # median cr
                 "uav_photogrammetry": (0.08, 0.25, 1.0, -1.5)}     # (a stepped wall jumps once, a bush everywhere)
 FENCE_V_STRAIGHT = {"airborne_lidar": (0.08, 0.25, 0.5, -1.0),       # RMS wander of the crest line
                     "uav_photogrammetry": (0.12, 0.35, 0.5, -1.0)}
+# starting score: lidar 0 (shrub lines and hedges must be ruled out by the cross-section); drone +1
+# (a crest that passed ridge + straight-line + not-green tests is almost always a wall there, and
+# mud/brick walls with steps, junk on top and smeared skins never look textbook-flat)
+FENCE_START_SCORE = {"airborne_lidar": 0.0, "uav_photogrammetry": 1.0}
 FENCE_STRONG_SCORE = 1.5          # pieces scoring at least this ...
 FENCE_STRONG_MIN_LEN_M = 1.5      # ... need only this length
 FENCE_V_COVER = (0.4, 0.8, -1.0, 0.5)        # share of 0.5 m bins with a top

@@ -597,7 +597,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     if np.isfinite(spt).any():
         w = C.FENCE_SPT_WEIGHT[mod] * spt_agreement(ctx)
         votes["spt"] = np.where(np.isfinite(spt), w * np.clip(logit(np.clip(spt, 1e-3, 1 - 1e-3)), *C.FENCE_SPT_CLIP), 0.0)
-    total = np.sum(list(votes.values()), axis=0)
+    total = np.sum(list(votes.values()), axis=0) + C.FENCE_START_SCORE[mod]
     # groups joined by bridges: length-weighted decision
     parent = np.arange(n)
     def find(x):
