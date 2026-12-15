@@ -315,6 +315,7 @@ CAR_MAX_LEN_M = 7.5
 CAR_MIN_WIDTH_M = 1.4
 CAR_MAX_WIDTH_M = 2.8
 CAR_SCORE = -3.0
+CAR_MAX_GREEN_SHARE = 0.5         # a car-shaped object with at least this share of green points is foliage
 
 # ---------- fence ----------
 FENCE_MAX_HALF_WIDTH_M = {"airborne_lidar": 0.62, "uav_photogrammetry": 0.62}

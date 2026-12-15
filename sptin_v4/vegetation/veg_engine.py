@@ -31,6 +31,18 @@ def detect_cars(ctx: PipelineContext) -> None:
         length, width = np.sqrt(12.0 * l1), np.sqrt(12.0 * l2)
         ok = ((length >= C.CAR_MIN_LEN_M) & (length <= C.CAR_MAX_LEN_M)
               & (width >= C.CAR_MIN_WIDTH_M) & (width <= C.CAR_MAX_WIDTH_M))
+        # a car-shaped object that is mostly leaf-green is a hedge or bush (drone data reconstructs
+        # dense foliage as a smooth skin), never a car; tarps are handled by the paint vote
+        raised = (~ctx.is_ground) & (ctx.hag >= C.CAR_MIN_HAG)
+        if raised.any():
+            HW = ctx.grid.nx * ctx.grid.ny
+            n_pts = np.bincount(ctx.cell[raised], minlength=HW).astype(np.float64)
+            n_grn = np.bincount(ctx.cell[raised], weights=is_green(ctx)[raised].astype(np.float64), minlength=HW)
+            g_obj = ndimage.sum(n_grn.reshape(ctx.grid.shape), labels, idx)
+            p_obj = ndimage.sum(n_pts.reshape(ctx.grid.shape), labels, idx)
+            green_share = g_obj / np.maximum(p_obj, 1.0)
+            ctx.reports["car_like_green_vetoed"] = int((ok & (green_share >= C.CAR_MAX_GREEN_SHARE)).sum())
+            ok &= green_share < C.CAR_MAX_GREEN_SHARE
         lut = np.zeros(n + 1, np.uint8)
         lut[1:][ok] = 1
         car = lut[labels]
