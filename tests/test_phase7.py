@@ -45,6 +45,48 @@ def fence_debug_picture(ctx, lab, out):
     print("saved", out)
 
 
+def changes_since_last_run(ctx, lab, prev_path, out):
+    """Compare with the previous run's classes: counts per transition and a top-view map of changes."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    if not os.path.exists(prev_path):
+        print("changes since last run: no previous run saved")
+        return
+    old = np.load(prev_path)
+    if old.shape != lab.shape:
+        print("changes since last run: previous run has a different point count")
+        return
+    grp = lambda a: np.select([a == 2, np.isin(a, (3, 4, 5)), a == 6, a == 20, a == 1], [2, 4, 6, 20, 1], 0)
+    go, gn = grp(old), grp(lab)
+    name = {1: "class1", 2: "ground", 4: "plant", 6: "building", 20: "fence"}
+    ch = go != gn
+    if not ch.any():
+        print("changes since last run: none")
+        return
+    pairs, cnt = np.unique(np.stack([go[ch], gn[ch]]), axis=1, return_counts=True)
+    order = np.argsort(cnt)[::-1]
+    print("changes since last run (points):", ", ".join(
+        f"{name.get(int(pairs[0, i]), pairs[0, i])}->{name.get(int(pairs[1, i]), pairs[1, i])} {cnt[i]:,}" for i in order[:8]))
+    cols = {(4, 1): (1, 0, 1), (1, 4): (0, 0.8, 0), (4, 20): (1, 1, 0), (1, 20): (1, 0.6, 0), (20, 1): (0, 1, 1), (20, 4): (0, 0.4, 1)}
+    names = {(4, 1): "plant -> class 1", (1, 4): "class 1 -> plant", (4, 20): "plant -> fence",
+             (1, 20): "class 1 -> fence", (20, 1): "fence -> class 1", (20, 4): "fence -> plant"}
+    H, W = ctx.grid.shape
+    base = ctx.rasters["rgb"].astype(float) / 255 * 0.45 if "rgb" in ctx.rasters else np.zeros((H, W, 3))
+    img = base.copy().reshape(-1, 3)
+    for (a, b), c in cols.items():
+        m = ch & (go == a) & (gn == b)
+        if m.any():
+            img[np.unique(ctx.cell[m])] = c
+    fig, ax = plt.subplots(figsize=(14, 14 * H / W))
+    ax.imshow(img.reshape(H, W, 3), origin="lower")
+    ax.legend(handles=[Patch(color=c, label=names[k]) for k, c in cols.items()], loc="lower right", fontsize=10)
+    ax.axis("off")
+    fig.tight_layout()
+    fig.savefig(out, dpi=80)
+    plt.close(fig)
+    print("saved", out)
+
+
 def run_phase7(ctx):
     """Vegetation votes, fences, then the final vegetation decision. Returns the class array."""
     from sptin_v4.fence.fence_v4 import run_fences
@@ -73,7 +115,9 @@ def main(path):
     tag = "_nodales" if os.environ.get("NO_DALES") else ""
     ctx, cands = context_after_phase5(path, tag)
     lab = run_phase7(ctx)
-    np.save(os.path.join(ctx.out_dir, f"classes_p7{tag}.npy"), lab)
+    prev = os.path.join(ctx.out_dir, f"classes_p7{tag}.npy")
+    changes_since_last_run(ctx, lab, prev, os.path.join(ctx.out_dir, f"changes{tag}.png"))
+    np.save(prev, lab)
     out = os.path.join(ctx.out_dir, f"phase7_overview{tag}.png")
     overview(ctx, lab, out)
     print("saved", out)
