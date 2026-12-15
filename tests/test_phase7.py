@@ -27,11 +27,14 @@ def fence_debug_picture(ctx, lab, out):
         return
     cols = {1: (1, 1, 0), 2: (1, 0, 0), 3: (1, 0.55, 0), 4: (0, 0.6, 1), 5: (0.7, 0, 1), 6: (0, 1, 1)}
     names = {1: "kept (wall)", 2: "too thick", 3: "too short", 4: "not straight", 5: "uneven top", 6: "no ground below"}
+    if ctx.reports.get("fence_debug_legend"):
+        names = dict(ctx.reports["fence_debug_legend"])
+        cols = {1: (1, 1, 0), 2: (1, 0, 0), 3: (0, 1, 1)}
     base = ctx.rasters["rgb"].astype(float) / 255 if "rgb" in ctx.rasters else np.dstack([ctx.rasters["hillshade"]] * 3)
     img = base * 0.55
-    for k, c in cols.items():
-        m = ndimage.binary_dilation(dbg == k)
-        img[m] = c
+    for k in sorted(cols, key=lambda k: -1 if k == 2 else k):   # crest first, lines on top
+        m = ndimage.binary_dilation(dbg == k) if k != 2 else (dbg == k)
+        img[m] = cols[k]
     H, W = dbg.shape
     fig, ax = plt.subplots(figsize=(16, 16 * H / W))
     ax.imshow(img, origin="lower")

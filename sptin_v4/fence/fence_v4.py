@@ -17,7 +17,9 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 from scipy.signal import fftconvolve
+from skimage.draw import line as draw_line
 from skimage.morphology import skeletonize
+from skimage.transform import probabilistic_hough_line
 
 from sptin_v4 import config as C
 from sptin_v4.context import PipelineContext
@@ -60,6 +62,138 @@ def fence_candidates(ctx: PipelineContext) -> np.ndarray:
         cand &= ~shield.ravel()[ctx.cell]
     ctx.reports["fence_candidates"] = {"points": int(cand.sum()), "near_roof_removed": shield_n}
     return cand
+
+
+def _shift(a: np.ndarray, dy: int, dx: int, fill: float) -> np.ndarray:
+    """a shifted so that out[y, x] = a[y + dy, x + dx] (fill outside)."""
+    out = np.full_like(a, fill)
+    H, W = a.shape
+    ys, ye = max(0, -dy), min(H, H - dy)
+    xs, xe = max(0, -dx), min(W, W - dx)
+    if ys < ye and xs < xe:
+        out[ys:ye, xs:xe] = a[ys + dy:ye + dy, xs + dx:xe + dx]
+    return out
+
+
+def ridge_response(Hs: np.ndarray, res: float, side_m: float, n_dir: int = 8):
+    """Directional crest response: how much a cell stands above BOTH sides, perpendicular to some
+    direction. Side height = lowest value between FENCE_RIDGE_SIDE_MIN_M and side_m on that side (so a
+    cot or pile against one side does not hide the wall as long as ground shows somewhere within reach).
+    Returns (response in metres, best direction index, unit vectors (dy, dx) of the wall direction)."""
+    t0 = max(1, int(round(C.FENCE_RIDGE_SIDE_MIN_M / res)))
+    t1 = max(t0, int(round(side_m / res)))
+    best = np.full(Hs.shape, -np.inf, np.float32)
+    best_k = np.zeros(Hs.shape, np.int8)
+    dirs = []
+    for k in range(n_dir):
+        th = np.pi * k / n_dir                      # wall direction
+        ty, tx = np.sin(th), np.cos(th)
+        ny, nx = tx, -ty                            # perpendicular (across the wall)
+        dirs.append((ty, tx))
+        lo_p = np.full(Hs.shape, np.inf, np.float32)
+        lo_m = np.full(Hs.shape, np.inf, np.float32)
+        for t in range(t0, t1 + 1):
+            dy, dx = int(round(ny * t)), int(round(nx * t))
+            lo_p = np.minimum(lo_p, _shift(Hs, dy, dx, 0.0))
+            lo_m = np.minimum(lo_m, _shift(Hs, -dy, -dx, 0.0))
+        r = Hs - np.maximum(lo_p, lo_m)
+        upd = r > best
+        best[upd] = r[upd]
+        best_k[upd] = k
+    return best, best_k, np.array(dirs)
+
+
+def detect_wall_ridge(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
+    """Walls/fences as crests of the non-building height raster, fitted into straight segments.
+
+    1. Height raster from non-ground, non-building points (buildings removed, so a compound wall
+       running into a house still stands above both of its own sides).
+    2. Directional crest response (above both sides at ~0.6-1.2 m), thinned across the crest.
+    3. Straight segments by probabilistic Hough on the crest cells.
+    4. Collinear segments are joined over a gap when the gap is still raised (a cot, pile, smear
+       hides the wall) or short; never across longer open ground (gates, driveways).
+    Returns (candidate point mask (N,), wall-cell raster)."""
+    grid = ctx.grid
+    res = grid.res
+    shape = grid.shape
+    hag = ctx.hag
+    cand = ((~ctx.is_ground) & (ctx.labels == 0)
+            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
+    up = (~ctx.is_ground) & (ctx.labels != C.CLS_BUILDING) & (hag >= C.FENCE_CAND_MIN_HAG)
+    Hs = np.zeros(grid.nx * grid.ny, np.float32)
+    if up.any():
+        np.maximum.at(Hs, ctx.cell[up], hag[up].astype(np.float32))
+    Hs = Hs.reshape(shape)
+    side_m = C.FENCE_RIDGE_SIDE_M[ctx.modality] if isinstance(C.FENCE_RIDGE_SIDE_M, dict) else C.FENCE_RIDGE_SIDE_M
+    R, K, dirs = ridge_response(Hs, res, side_m)
+    crest = (R >= C.FENCE_RIDGE_MIN_M) & (Hs >= C.FENCE_SEED_MIN_HMAX) & (Hs <= C.FENCE_RIDGE_MAX_HAG)
+    # thin across the crest: keep cells not lower in response than both neighbours across the wall
+    keep = crest.copy()
+    for k in range(len(dirs)):
+        ty, tx = dirs[k]
+        dy, dx = int(round(tx)), int(round(-ty))    # one cell across
+        mk = crest & (K == k)
+        if mk.any():
+            a = _shift(np.where(crest, R, -np.inf), dy, dx, -np.inf)
+            b = _shift(np.where(crest, R, -np.inf), -dy, -dx, -np.inf)
+            keep[mk] &= (R[mk] >= a[mk]) & (R[mk] >= b[mk])
+    crest = keep
+    min_len = max(3, int(round(C.FENCE_LINE_MIN_M / res)))
+    segs = probabilistic_hough_line(crest, threshold=max(3, min_len // 2), line_length=min_len,
+                                    line_gap=max(1, int(round(C.FENCE_LINE_GAP_M / res))),
+                                    theta=np.linspace(-np.pi / 2, np.pi / 2, 180, endpoint=False), rng=0)
+    # segments as (x0, y0, x1, y1) in cells; height = median crest height along the segment
+    centre = np.zeros(shape, bool)
+    bridge = np.zeros(shape, bool)
+    S = []
+    for (x0, y0), (x1, y1) in segs:
+        rr, cc = draw_line(y0, x0, y1, x1)
+        h = float(np.median(Hs[rr, cc]))
+        centre[rr, cc] = True
+        S.append((x0, y0, x1, y1, h))
+    n_bridged = 0
+    if len(S) > 1:
+        P = np.array(S, dtype=np.float64)
+        ang = np.arctan2(P[:, 3] - P[:, 1], P[:, 2] - P[:, 0]) % np.pi
+        ends = np.concatenate([P[:, 0:2], P[:, 2:4]])          # 2n endpoints (x, y)
+        owner = np.concatenate([np.arange(len(S)), np.arange(len(S))])
+        from scipy.spatial import cKDTree
+        tree = cKDTree(ends)
+        max_gap = C.FENCE_BRIDGE_MAX_M / res
+        for i, j in tree.query_pairs(max_gap):
+            a, b = owner[i], owner[j]
+            if a == b:
+                continue
+            da = abs(ang[a] - ang[b]); da = min(da, np.pi - da)
+            if np.degrees(da) > C.FENCE_BRIDGE_MAX_ANGLE_DEG:
+                continue
+            p, q = ends[i], ends[j]
+            # lateral offset of q from line a
+            ux, uy = np.cos(ang[a]), np.sin(ang[a])
+            lat = abs((q[0] - P[a, 0]) * uy - (q[1] - P[a, 1]) * ux) * res
+            if lat > C.FENCE_BRIDGE_MAX_OFFSET_M:
+                continue
+            gap = np.hypot(*(q - p)) * res
+            rr, cc = draw_line(int(round(p[1])), int(round(p[0])), int(round(q[1])), int(round(q[0])))
+            hmin = min(P[a, 4], P[b, 4])
+            raised = np.median(Hs[rr, cc]) >= max(C.FENCE_SEED_MIN_HMAX, C.FENCE_BRIDGE_RAISED_FRAC * hmin)
+            if gap <= C.FENCE_BRIDGE_OPEN_MAX_M or raised:
+                bridge[rr, cc] = True
+                n_bridged += 1
+    centre_all = centre | bridge
+    half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
+    rad = max(1, int(np.ceil(half / res)))
+    near = ndimage.binary_dilation(centre_all, structure=np.ones((3, 3), bool), iterations=rad)
+    wall = near & (Hs >= C.FENCE_CAND_MIN_HAG)
+    dbg = np.zeros(shape, np.uint8)
+    dbg[crest] = 2
+    dbg[centre] = 1
+    dbg[bridge & ~centre] = 3
+    ctx.rasters["fence_debug"] = dbg
+    ctx.reports["fence_debug_legend"] = {1: "wall line", 2: "crest, no line", 3: "bridged gap"}
+    ctx.reports["fence_seed_pass"] = {"crest_cells": int(crest.sum()), "lines": len(S), "bridges": n_bridged,
+                                      "line_cells": int(centre.sum()), "bridge_cells": int((bridge & ~centre).sum())}
+    return cand, wall
 
 
 def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
@@ -281,7 +415,9 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     grid = ctx.grid
     res = grid.res
     mod = ctx.modality
-    if C.FENCE_DETECTOR == "both":
+    if C.FENCE_DETECTOR == "ridge":
+        cand, ribbon = detect_wall_ridge(ctx)
+    elif C.FENCE_DETECTOR == "both":
         cand, rib_a = detect_wall_ribbons(ctx)
         pass_a = ctx.reports.get("fence_seed_pass")
         _, rib_b = detect_wall_skeleton(ctx)

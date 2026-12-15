@@ -361,7 +361,20 @@ DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fe
 FENCE_CAND_MIN_HAG = 0.25
 FENCE_CAND_MAX_HAG = 3.8
 FENCE_ROOF_SHIELD_M = 0.3         # Phase 5 already labels facades; a wide margin here hid compound walls that touch houses (V3.3 used 0.9)
-FENCE_DETECTOR = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
+FENCE_DETECTOR = "ridge"          # "ridge" (crest + straight lines, default), "skeleton", "window" or "both"
+# --- ridge detector ---
+FENCE_RIDGE_SIDE_MIN_M = 0.6      # a crest must stand above the lowest point between these distances on both sides
+FENCE_RIDGE_SIDE_M = {"airborne_lidar": 1.0, "uav_photogrammetry": 1.5}   # drone walls are smeared wider
+FENCE_RIDGE_MIN_M = 0.4           # crest height above both sides
+FENCE_RIDGE_MAX_HAG = 4.0         # walls/fences are not taller than this
+FENCE_LINE_MIN_M = 1.5            # shortest straight crest piece
+FENCE_LINE_GAP_M = 0.6            # gap allowed inside one Hough line
+FENCE_BRIDGE_MAX_M = 4.0          # longest gap joined between collinear pieces when the gap is still raised
+FENCE_BRIDGE_OPEN_MAX_M = 1.0     # longest gap joined across open ground (gates and driveways are wider)
+FENCE_BRIDGE_MAX_ANGLE_DEG = 12.0
+FENCE_BRIDGE_MAX_OFFSET_M = 0.5
+FENCE_BRIDGE_RAISED_FRAC = 0.4    # gap counts as raised when its median height >= this share of the lower wall
+FENCE_DETECTOR_OLD = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
 # On lidar a thin fence's colour comes from the photo of what is behind it, and chain-link scatters
 # like foliage, so the colour/fluffy shields and the raw-ExG segment check are drone-only; lidar hedges
