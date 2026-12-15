@@ -67,6 +67,68 @@ def overview(ctx, lab, out):
     plt.close(fig)
 
 
+def class1_gallery(ctx, lab, cands, out, max_items=24, min_area_m2=4.0, min_hag=1.0):
+    """Numbered close-ups of every sizeable class 1 object, with what the building stage said about it."""
+    from scipy import ndimage
+    H, W = ctx.grid.shape
+    res = ctx.grid.res
+    m = (lab == C.CLS_UNCLASSIFIED) & (ctx.hag >= min_hag)
+    occ = np.zeros(H * W, bool)
+    occ[ctx.cell[m]] = True
+    objs, n = ndimage.label(occ.reshape(H, W), structure=np.ones((3, 3), int))
+    if n == 0:
+        print("class 1 gallery: no class 1 objects")
+        return
+    area = np.bincount(objs.ravel(), minlength=n + 1)[1:] * res * res
+    keep = [k + 1 for k in np.argsort(area)[::-1] if area[k] >= min_area_m2][:max_items]
+    hmax = np.zeros(n + 1)
+    np.maximum.at(hmax, objs.ravel()[ctx.cell[m]], ctx.hag[m])
+    cl = ctx.rasters.get("cand_label")
+    w_cols = [c for c in cands.columns if c.startswith("w_")] if cands is not None else []
+    rgb = ctx.rasters["rgb"] if "rgb" in ctx.rasters else None
+    cimg = np.flipud(class_image(ctx, lab))
+    cols = 4
+    rows = int(np.ceil(len(keep) / cols))
+    fig, axs = plt.subplots(rows * 2, cols, figsize=(cols * 4.2, rows * 8.6))
+    axs = np.atleast_2d(axs)
+    lines = []
+    for i, k in enumerate(keep):
+        yy, xx = np.nonzero(objs == k)
+        pad = max(10, int(4.0 / res))
+        y0, y1 = max(yy.min() - pad, 0), min(yy.max() + pad, H)
+        x0, x1 = max(xx.min() - pad, 0), min(xx.max() + pad, W)
+        sl = (slice(y0, y1), slice(x0, x1))
+        txt = "not a building candidate"
+        if cl is not None and cands is not None:
+            ids = cl[objs == k]
+            ids = ids[ids > 0]
+            if len(ids):
+                cid = int(np.bincount(ids).argmax())
+                if cid in cands.index:
+                    c = cands.loc[cid]
+                    neg = sorted(((c[w], w[2:]) for w in w_cols if c[w] <= -0.5))[:3]
+                    txt = (f"cand {cid}: score {c['total']:+.1f} {c.get('status', '')}"
+                           + ("\nsunk by " + ", ".join(f"{nm} {v:+.1f}" for v, nm in neg) if neg else ""))
+        title = f"#{i + 1}  {area[k - 1]:.0f} m2, up to {hmax[k]:.1f} m\n{txt}"
+        lines.append(f"#{i + 1}: {area[k - 1]:.0f} m2, height up to {hmax[k]:.1f} m | " + txt.replace("\n", " | "))
+        r, c_ = divmod(i, cols)
+        a0, a1 = axs[2 * r, c_], axs[2 * r + 1, c_]
+        if rgb is not None:
+            a0.imshow(rgb[sl], origin="lower")
+        a0.contour((objs[sl] == k), [0.5], colors="cyan", linewidths=1.2)
+        a0.set_title(title, fontsize=8)
+        a1.imshow(cimg[sl], origin="lower")
+        a1.contour((objs[sl] == k), [0.5], colors="cyan", linewidths=1.2)
+    for a in axs.ravel():
+        a.axis("off")
+    fig.tight_layout()
+    fig.savefig(out, dpi=70)
+    plt.close(fig)
+    print("class 1 gallery (largest first):")
+    print("\n".join(lines))
+    print("saved", out)
+
+
 def run_phase6(ctx):
     """Phase 6 on a context that has finished Phase 5. Returns the class array (fences not run yet)."""
     from sptin_v4.vegetation.veg_engine import compute_veg_scores, detect_cars, finalize_vegetation
@@ -116,7 +178,7 @@ def main(path):
     else:
         run_dales(ctx)
     run_flair(ctx)
-    run_from_ctx(ctx)
+    cands = run_from_ctx(ctx)
     ctx.labels = np.zeros(ctx.n, np.uint8)
     refine_building_points(ctx)
     lab = run_phase6(ctx)
@@ -126,6 +188,7 @@ def main(path):
     out = os.path.join(ctx.out_dir, f"phase6_overview{tag}.png")
     overview(ctx, lab, out)
     print("saved", out)
+    class1_gallery(ctx, lab, cands, os.path.join(ctx.out_dir, f"class1_gallery{tag}.png"))
     print("PHASE 6 PASS")
 
 
