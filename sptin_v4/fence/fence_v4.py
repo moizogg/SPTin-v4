@@ -722,8 +722,13 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
         x0, y0, x1, y1, _ = S[i]
         rr, cc = draw_line(int(y0), int(x0), int(y1), int(x1))
         dbg[rr, cc] = code.get(str(decision[i]), 2)
+    for a_, b_, pxa, pya, qxa, qya in pairs:
+        if is_fence[a_] or is_fence[b_]:
+            rr, cc = draw_line(int(round(pya)), int(round(pxa)), int(round(qya)), int(round(qxa)))
+            ok_ = (rr >= 0) & (rr < grid.ny) & (cc >= 0) & (cc < grid.nx)
+            dbg[rr[ok_], cc[ok_]] = np.where(dbg[rr[ok_], cc[ok_]] == 0, 6, dbg[rr[ok_], cc[ok_]])
     ctx.rasters["fence_debug"] = dbg
-    ctx.reports["fence_debug_legend"] = {1: "fence", 2: "rejected", 3: "too short", 4: "building wall", 5: "hedge"}
+    ctx.reports["fence_debug_legend"] = {1: "fence", 2: "rejected", 3: "too short", 4: "building wall", 5: "hedge", 6: "join"}
     for k, v in votes.items():
         df[f"w_{k}"] = v
     df["total"] = total; df["group_score"] = g_score; df["group_len_m"] = g_len; df["decision"] = decision

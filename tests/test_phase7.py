@@ -29,7 +29,7 @@ def fence_debug_picture(ctx, lab, out):
     names = {1: "kept (wall)", 2: "too thick", 3: "too short", 4: "not straight", 5: "uneven top", 6: "no ground below"}
     if ctx.reports.get("fence_debug_legend"):
         names = dict(ctx.reports["fence_debug_legend"])
-        cols = {1: (1, 1, 0), 2: (1, 0, 0), 3: (1, 0.55, 0), 4: (0.2, 0.5, 1), 5: (0, 0.9, 0)}
+        cols = {1: (1, 1, 0), 2: (1, 0, 0), 3: (1, 0.55, 0), 4: (0.2, 0.5, 1), 5: (0, 0.9, 0), 6: (0, 1, 1)}
     base = ctx.rasters["rgb"].astype(float) / 255 if "rgb" in ctx.rasters else np.dstack([ctx.rasters["hillshade"]] * 3)
     img = base * 0.55
     for k in cols:
