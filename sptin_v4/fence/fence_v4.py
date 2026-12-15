@@ -133,6 +133,21 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     lut = np.zeros(n + 1, bool)
     lut[1:] = keep
     centre = lut[lab]
+    # hysteresis: centre-line cells that are only somewhat too thick, short pieces and junction cells
+    # join a wall when they connect to an anchor piece (a step or pile against a wall must not
+    # break it). Pieces with an uneven top or no ground below never join.
+    if C.FENCE_GROW_HALF_WIDTH_M > 0:
+        bad = np.zeros(n + 1, bool)
+        bad[1:] = (top_std > C.FENCE_MAX_TOP_STD_M) | (base > C.FENCE_MAX_BASE_HAG)
+        weak = skel & (half_w <= C.FENCE_GROW_HALF_WIDTH_M) & ~centre & ~bad[lab]
+        chain, nc = ndimage.label(centre | weak, structure=np.ones((3, 3), int))
+        if nc:
+            anchored = np.zeros(nc + 1, bool)
+            anchored[np.unique(chain[centre])] = True
+            anchored[0] = False
+            grown = anchored[chain] & ~centre
+            ctx.reports["fence_grown_cells"] = int(grown.sum())
+            centre = centre | grown
     # debug raster: why each centre-line cell was dropped (first failing rule), 0 = no skeleton
     # 1 kept, 2 too thick, 3 too short, 4 not straight, 5 uneven top, 6 does not reach the ground
     why = np.zeros(n + 1, np.uint8)
@@ -141,6 +156,7 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
                          top_std > C.FENCE_MAX_TOP_STD_M, base > C.FENCE_MAX_BASE_HAG], [1, 3, 4, 5, 6], 1)
     dbg = np.where(skel, 2, 0).astype(np.uint8)
     dbg[pieces] = why[lab[pieces]]
+    dbg[centre] = 1
     ctx.rasters["fence_debug"] = dbg
     ctx.reports["fence_seed_pass"] = {
         "skeleton_cells": int(skel.sum()), "thin_share": round(float(thin.sum() / max(skel.sum(), 1)), 3),

@@ -374,6 +374,7 @@ FENCE_MIN_LENGTH_TOUCH_M = 1.4    # ... of at least this length
 FENCE_RIDGE_BAND_M = {"airborne_lidar": 0.0, "uav_photogrammetry": 0.35}
 FENCE_RIDGE_WIN_M = 1.0           # ... the local top is the highest point within this distance
 FENCE_SKIRT_M = 0.6               # points of the wall's smeared skin up to this far beyond the ridge width are wall
+FENCE_GROW_HALF_WIDTH_M = 1.0     # centre-line cells up to this half-width join a wall that has an anchor piece (0 = off)
 FENCE_PIECE_MIN_M = 1.0           # straight centre-line piece length kept as wall evidence (segments still need FENCE_MIN_LENGTH_M)
 FENCE_BASE_SEARCH_M = 0.6         # look this far to each side of a centre line for points reaching the ground
 FENCE_WINDOW_M = 2.25
