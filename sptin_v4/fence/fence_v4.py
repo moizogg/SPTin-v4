@@ -35,6 +35,77 @@ def _conv(a: np.ndarray, k: np.ndarray) -> np.ndarray:
     return fftconvolve(a, k, mode="same")
 
 
+def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
+    """Walls and fences as thin, straight centre lines of the raised top-view mask.
+
+    For every raised cell the distance to the mask edge is its local half-width. The mask skeleton
+    is cut at junctions; pieces whose half-width stays small, that are straight and long enough, are
+    wall centre lines. A wall touching a bush, a car or a heap stays thin along its own stretch, so
+    neighbours do not hide it (the old window test measured width over everything within 2.25 m).
+    Returns (candidate point mask (N,), wall-cell raster).
+    """
+    grid = ctx.grid
+    res = grid.res
+    hag = ctx.hag
+    shape = grid.shape
+    cand = ((~ctx.is_ground) & (ctx.labels == 0)
+            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
+    ci = np.flatnonzero(cand)
+    if ci.size < 30:
+        return cand, np.zeros(shape, bool)
+    cells = ctx.cell[ci]
+    hmax = np.full(grid.nx * grid.ny, -np.inf)
+    hmin = np.full(grid.nx * grid.ny, np.inf)
+    np.maximum.at(hmax, cells, hag[ci])
+    np.minimum.at(hmin, cells, hag[ci])
+    hmax, hmin = hmax.reshape(shape), hmin.reshape(shape)
+    raised = hmax >= C.FENCE_SEED_MIN_HMAX
+    # close one-cell gaps (sparse lidar fences, drone holes), never across more than ~2 cells
+    raised = ndimage.binary_closing(raised, structure=np.ones((3, 3), bool)) | raised
+    half_w = ndimage.distance_transform_edt(raised) * res           # metres to the nearest edge
+    skel = skeletonize(raised)
+    half = C.FENCE_MAX_HALF_WIDTH_M[ctx.modality]
+    thin = skel & (half_w <= half)
+    # cut at junctions so a wall is judged on its own straight run
+    nb = ndimage.convolve(thin.astype(np.int16), np.ones((3, 3), np.int16), mode="constant") - thin
+    pieces = thin & (nb <= 2)
+    lab, n = ndimage.label(pieces, structure=np.ones((3, 3), int))
+    if n == 0:
+        return cand, np.zeros(shape, bool)
+    idx = np.arange(1, n + 1)
+    cnt = np.bincount(lab.ravel(), minlength=n + 1)[1:].astype(np.float64)
+    Y, X = np.mgrid[0:shape[0], 0:shape[1]]
+    sx = ndimage.sum(X, lab, idx); sy = ndimage.sum(Y, lab, idx)
+    sxx = ndimage.sum(X * X, lab, idx); syy = ndimage.sum(Y * Y, lab, idx); sxy = ndimage.sum(X * Y, lab, idx)
+    c = np.maximum(cnt, 1)
+    vxx = sxx / c - (sx / c) ** 2; vyy = syy / c - (sy / c) ** 2; vxy = sxy / c - (sx / c) * (sy / c)
+    tr = vxx + vyy
+    disc = np.sqrt(np.maximum((vxx - vyy) ** 2 + 4 * vxy * vxy, 0))
+    l1 = 0.5 * (tr + disc); l2 = np.maximum(0.5 * (tr - disc), 0)
+    lin = l1 / (l1 + l2 + 1e-12)
+    length = np.sqrt(12.0 * l1) * res + res
+    # top height along the piece must be fairly even and the piece must stand on the ground
+    top_std = np.sqrt(np.maximum(ndimage.variance(np.where(np.isfinite(hmax), hmax, 0), lab, idx), 0))
+    base = ndimage.minimum(np.where(np.isfinite(hmin), hmin, np.inf), lab, idx)
+    keep = ((length >= C.FENCE_PIECE_MIN_M) & ((lin >= C.FENCE_MIN_LINEARITY) | (length < 2 * C.FENCE_PIECE_MIN_M))
+            & (top_std <= C.FENCE_MAX_TOP_STD_M) & (base <= C.FENCE_MAX_BASE_HAG))
+    lut = np.zeros(n + 1, bool)
+    lut[1:] = keep
+    centre = lut[lab]
+    ctx.reports["fence_seed_pass"] = {
+        "skeleton_cells": int(skel.sum()), "thin_share": round(float(thin.sum() / max(skel.sum(), 1)), 3),
+        "pieces": int(n), "pieces_kept": int(keep.sum()),
+        "long_enough": round(float(np.mean(length >= C.FENCE_PIECE_MIN_M)), 3),
+        "straight": round(float(np.mean(lin >= C.FENCE_MIN_LINEARITY)), 3),
+        "even_top": round(float(np.mean(top_std <= C.FENCE_MAX_TOP_STD_M)), 3),
+        "reaches_ground": round(float(np.mean(base <= C.FENCE_MAX_BASE_HAG)), 3)}
+    # wall cells = raised cells within the local half-width of a kept centre line
+    rad = int(np.ceil(half / res)) + 1
+    near = ndimage.binary_dilation(centre, structure=np.ones((3, 3), bool), iterations=rad)
+    wall = near & raised & (half_w <= half + res)
+    return cand, wall
+
+
 def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     """Return (candidate point mask (N,), seed-cell raster) of thin, straight, ground-anchored ribbons."""
     grid = ctx.grid
@@ -116,7 +187,7 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     grid = ctx.grid
     res = grid.res
     mod = ctx.modality
-    cand, ribbon = detect_wall_ribbons(ctx)
+    cand, ribbon = detect_wall_skeleton(ctx) if C.FENCE_DETECTOR == "skeleton" else detect_wall_ribbons(ctx)
     segl, m = ndimage.label(ribbon, structure=np.ones((3, 3), int))
     if m == 0:
         ctx.reports["fence_decisions"] = {}
