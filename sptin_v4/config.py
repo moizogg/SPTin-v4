@@ -383,16 +383,17 @@ FENCE_XSEC_CREST_FRAC = 0.85      # width is measured on points >= this share of
 FENCE_XSEC_WIDTH_WIN_M = 0.8      # ... within this distance of the slice's crest line (10th-90th percentile spread)
 FENCE_V_THIN = {"airborne_lidar": (0.35, 0.9, 1.5, -2.0),        # crest width: wall/fence narrow, hedge/shrub wide
                 "uav_photogrammetry": (0.5, 1.1, 1.5, -2.0)}     # drone crests are smeared wider
-FENCE_V_FLAT = {"airborne_lidar": (0.04, 0.15, 1.0, -1.5),           # median crest jump between 0.5 m slices
-                "uav_photogrammetry": (0.08, 0.25, 1.0, -1.5)}     # (a stepped wall jumps once, a bush everywhere)
-FENCE_V_STRAIGHT = {"airborne_lidar": (0.08, 0.25, 0.5, -1.0),       # RMS wander of the crest line
-                    "uav_photogrammetry": (0.12, 0.35, 0.5, -1.0)}
+FENCE_V_FLAT_FLOOR = (0.04, 0.15, 1.0, -1.5)      # median crest jump between 0.5 m slices (crisp-lidar floor)
+FENCE_V_STRAIGHT_FLOOR = (0.08, 0.25, 0.5, -1.0)  # RMS wander of the crest line (crisp-lidar floor)
+FENCE_REF_FACTOR = 1.0            # tolerance = max(floor, this x the roof-edge noise of confirmed buildings)
+FENCE_REF_MIN_EDGE_CELLS = 100
+FENCE_REGULAR_CAP = (-1.5, 1.0)   # flat top + straight form one capped regularity vote
 # starting score: lidar 0 (shrub lines and hedges must be ruled out by the cross-section); drone +1
 # (a crest that passed ridge + straight-line + not-green tests is almost always a wall there, and
 # mud/brick walls with steps, junk on top and smeared skins never look textbook-flat)
-FENCE_START_SCORE = {"airborne_lidar": 0.0, "uav_photogrammetry": 1.0}
-FENCE_STRONG_SCORE = 1.5          # pieces scoring at least this ...
-FENCE_STRONG_MIN_LEN_M = 1.5      # ... need only this length
+FENCE_START_SCORE = 0.0           # every segment must earn class 20 (tolerances come from the file's buildings)
+FENCE_LEN_M = 2.0                 # minimum wall length ...
+FENCE_LEN_TIED_M = 1.2            # ... when tied to a building or other wall pieces
 FENCE_V_COVER = (0.4, 0.8, -1.0, 0.5)        # share of 0.5 m bins with a top
 FENCE_LOW_WALL_M = 1.0            # walls lower than this ...
 FENCE_LOW_WALL_MIN_LEN_M = 4.0    # ... need this length, else
@@ -408,7 +409,7 @@ FENCE_CALIB_MIN_N = 8             # ... and at least this many of them, else def
 SPT_TRUST_IOU_LO = 0.45           # SPT-vs-our-buildings IoU at which SPT weight starts ...
 SPT_TRUST_IOU_HI = 0.80           # ... and reaches full weight
 FENCE_SPT_WEIGHT = {"airborne_lidar": 1.0, "uav_photogrammetry": 0.3}
-FENCE_SPT_CLIP = (-0.5, 1.5)
+FENCE_SPT_CLIP = (-0.2, 2.0)      # nearly one-sided: DALES never saw mud/stone walls, "no fence seen" is not evidence
 FENCE_CONT_MAX_M = 6.0            # accepted fence pieces in line are joined over gaps up to this ...
 FENCE_CONT_MAX_ANGLE_DEG = 10.0
 FENCE_CONT_MAX_OFFSET_M = 0.4

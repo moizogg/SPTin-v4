@@ -415,6 +415,33 @@ def absorb_wall_fringe(ctx: PipelineContext) -> int:
     return int(cand.sum())
 
 
+def building_edge_reference(ctx: PipelineContext) -> dict | None:
+    """How noisy a wall top looks in THIS file, measured on confirmed buildings (class 6): in every
+    roof-edge cell, the spread between the 50th and 90th height percentile of its building points;
+    median over edge cells. Crisp lidar ~0.02-0.04 m, drone mud roofs ~0.2 m. Measured on points (not
+    the raster outline, whose staircase on slanted edges adds fake noise). None with too few edges."""
+    bf = ctx.rasters.get("bldg_final")
+    if bf is None or (bf > 0).sum() < 50:
+        return None
+    bf = bf > 0
+    edge = (bf & ~ndimage.binary_erosion(bf)).ravel()
+    m = ctx.labels == C.CLS_BUILDING
+    cell = ctx.cell[m]
+    sel = edge[cell]
+    if sel.sum() < C.FENCE_REF_MIN_EDGE_CELLS * 3:
+        return None
+    df_ = pd.DataFrame({"c": cell[sel], "z": ctx.hag[m][sel]})
+    g = df_.groupby("c")["z"]
+    cnt = g.size()
+    spread = (g.quantile(0.9) - g.quantile(0.5))[cnt >= 3]
+    if len(spread) < C.FENCE_REF_MIN_EDGE_CELLS:
+        return None
+    e = float(spread.median())
+    out = {"edge_noise_m": round(e, 3), "edge_cells": int(len(spread))}
+    ctx.reports["fence_building_reference"] = out
+    return out
+
+
 def spt_agreement(ctx: PipelineContext) -> float:
     """How far SPT can be trusted in this file: IoU of SPT's buildings with our confirmed buildings
     (raised points), mapped to a 0..1 weight factor. Out-of-domain files (SPT trained on DALES lidar)
@@ -553,41 +580,24 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     sig = df["sigma_u"].to_numpy(); wid = df["width"].to_numpy(); flat = df["flat"].to_numpy(); st = df["straight"].to_numpy()
     cov = df["cover"].to_numpy(); h = df["height_m"].to_numpy(); L = df["length_m"].to_numpy()
-    # one-class self-calibration from this file's clearest walls (tolerances only widen):
-    # clearly thin + long walls show how flat/straight walls are here; clearly flat + straight walls
-    # show how wide walls look here (drone smear, sensor noise)
-    thin_r = list(C.FENCE_V_THIN[mod]); flat_r = list(C.FENCE_V_FLAT[mod]); str_r = list(C.FENCE_V_STRAIGHT[mod])
-    plant_ok = np.nan_to_num(df["plant"].to_numpy(), nan=9.0) < C.FENCE_V_PLANT_MIN
-    base_ok = (L >= C.FENCE_CALIB_MIN_LEN_M) & plant_ok
-    is_thin = np.nan_to_num(wid, nan=9.0) <= thin_r[0]
-    is_flat = np.nan_to_num(flat, nan=9.0) <= flat_r[0]
-    is_str = np.nan_to_num(st, nan=9.0) <= str_r[0]
-    calib = {}
-
-    def widen(r, vals, anchors, cap):
-        if anchors.sum() < C.FENCE_CALIB_MIN_N:
-            return r
-        v75 = min(float(np.nanpercentile(vals[anchors], 75)), cap * r[0])
-        if v75 > r[0]:
-            r = [v75, r[1] + (v75 - r[0]), r[2], r[3]]
-        return r
-
-    a_f = base_ok & is_thin & is_str            # sure walls by width and line -> how flat are walls here
-    a_s = base_ok & is_thin & is_flat           # -> how straight
-    a_w = base_ok & is_flat & is_str            # -> how wide
-    calib.update(anchors_flat=int(a_f.sum()), anchors_straight=int(a_s.sum()), anchors_width=int(a_w.sum()))
-    flat_r = widen(flat_r, flat, a_f, C.FENCE_CALIB_MAX_FACTOR)
-    str_r = widen(str_r, st, a_s, C.FENCE_CALIB_MAX_FACTOR)
-    thin_r = widen(thin_r, wid, a_w, C.FENCE_CALIB_MAX_WIDTH_FACTOR)
-    calib.update(thin=[round(x, 3) for x in thin_r[:2]], flat=[round(x, 3) for x in flat_r[:2]],
-                 straight=[round(x, 3) for x in str_r[:2]])
-    ctx.reports["fence_calibration"] = calib
+    # tolerances from this file's own building edges (never below the crisp-lidar floor)
+    flat_r = list(C.FENCE_V_FLAT_FLOOR); str_r = list(C.FENCE_V_STRAIGHT_FLOOR); thin_r = list(C.FENCE_V_THIN[mod])
+    ref = building_edge_reference(ctx)
+    if ref is not None:
+        e = C.FENCE_REF_FACTOR * ref["edge_noise_m"]
+        for r in (flat_r, str_r):
+            if e > r[0]:
+                span = r[1] - r[0]
+                grow = (e / r[0]) ** 0.5          # the soft band widens with the noise, more gently
+                r[0], r[1] = e, e + span * grow
+    ctx.reports["fence_calibration"] = {"reference": ref, "flat": [round(x, 3) for x in flat_r[:2]],
+                                        "straight": [round(x, 3) for x in str_r[:2]], "thin": [round(x, 3) for x in thin_r[:2]]}
     votes = {
         "thin": np.where(np.isfinite(wid), _ramp(wid, *thin_r), -1.0),
-        "flat_top": np.where(np.isfinite(flat), _ramp(flat, *flat_r), 0.0),
-        "straight": np.where(np.isfinite(st), _ramp(st, *str_r), 0.0),
+        # crest regularity: a noisy crest jitters in height and sideways together -> one capped vote
+        "regular": np.clip(np.where(np.isfinite(flat), _ramp(flat, *flat_r), 0.0)
+                           + np.where(np.isfinite(st), _ramp(st, *str_r), 0.0), *C.FENCE_REGULAR_CAP),
         "covered": np.where(np.isfinite(cov), _ramp(cov, *C.FENCE_V_COVER), -1.0),
-        "low_wall": np.where((h < C.FENCE_LOW_WALL_M) & (L < C.FENCE_LOW_WALL_MIN_LEN_M), C.FENCE_LOW_WALL_SCORE, 0.0),
         "plant": np.where(df["plant"].to_numpy() >= C.FENCE_V_PLANT_MIN, C.FENCE_V_PLANT_SCORE, 0.0),
         "hedge": np.where(((df["green"].to_numpy() >= C.HEDGE_MIN_EXG_REL)
                            | (np.nan_to_num(df["porous"].to_numpy(), nan=0.0) >= C.HEDGE_MIN_MULTI_RETURN))
@@ -597,7 +607,7 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     if np.isfinite(spt).any():
         w = C.FENCE_SPT_WEIGHT[mod] * spt_agreement(ctx)
         votes["spt"] = np.where(np.isfinite(spt), w * np.clip(logit(np.clip(spt, 1e-3, 1 - 1e-3)), *C.FENCE_SPT_CLIP), 0.0)
-    total = np.sum(list(votes.values()), axis=0) + C.FENCE_START_SCORE[mod]
+    total = np.sum(list(votes.values()), axis=0) + C.FENCE_START_SCORE
     # groups joined by bridges: length-weighted decision
     parent = np.arange(n)
     def find(x):
@@ -631,10 +641,11 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     grp = np.array([find(i) for i in range(n)])
     g_len = pd.Series(L).groupby(grp).transform("sum").to_numpy()
     g_score = (pd.Series(total * L).groupby(grp).transform("sum") / pd.Series(L).groupby(grp).transform("sum")).to_numpy()
-    touch = df["bside"].to_numpy() > 0
-    min_len = np.where(touch, C.FENCE_MIN_LENGTH_TOUCH_M, C.FENCE_MIN_LENGTH_M)
-    # a short piece with strong wall evidence is still a wall
-    min_len = np.where(g_score >= C.FENCE_STRONG_SCORE, np.minimum(min_len, C.FENCE_STRONG_MIN_LEN_M), min_len)
+    # length: 2.0 m in general, 1.2 m when tied to a building or to other wall pieces (corner / T / bridge),
+    # 4.0 m for isolated low walls (< 1 m)
+    tied = (df["bside"].to_numpy() > 0) | (pd.Series(np.ones(n)).groupby(grp).transform("sum").to_numpy() > 1)
+    min_len = np.where(tied, C.FENCE_LEN_TIED_M, C.FENCE_LEN_M)
+    min_len = np.where(~tied & (h < C.FENCE_LOW_WALL_M), C.FENCE_LOW_WALL_MIN_LEN_M, min_len)
     # along a roof edge AND reaching about roof height = the building's own wall/parapet (6);
     # a compound wall built against a house is lower than its roof and stays a wall (20)
     rh = df["roof_h"].to_numpy() if "roof_h" in df.columns else np.full(n, np.nan)
