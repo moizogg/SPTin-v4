@@ -1,7 +1,8 @@
 """Run phases 1-5 once per file and session; later phase tests start from the saved state.
 
 The state after Phase 5 is pickled to OUT_ROOT/<stem>/ctx_p5<tag>.pkl (local Colab disk, not Drive).
-It is reused while the input file and the building/ground/feature code are unchanged; FRESH=1 forces a rerun.
+It is reused while the input file and the building/ground/feature code are unchanged. config.py is NOT part
+of the key (so fence/vegetation settings can change freely): after changing a phase 1-5 setting, use FRESH=1.
 """
 
 import hashlib
@@ -10,7 +11,7 @@ import pickle
 
 import numpy as np
 
-CODE_FILES = ["sptin_v4/ground_v4.py", "sptin_v4/features_v4.py", "sptin_v4/rasters.py", "sptin_v4/config.py",
+CODE_FILES = ["sptin_v4/ground_v4.py", "sptin_v4/features_v4.py", "sptin_v4/rasters.py",
               "sptin_v4/building/candidates.py", "sptin_v4/building/building_engine.py",
               "sptin_v4/building/calibrate.py", "sptin_v4/building/point_geometry.py",
               "sptin_v4/building/edge_refine.py", "sptin_v4/voters/experts.py", "sptin_v4/io_las.py"]

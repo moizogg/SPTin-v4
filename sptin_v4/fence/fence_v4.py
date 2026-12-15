@@ -35,6 +35,32 @@ def _conv(a: np.ndarray, k: np.ndarray) -> np.ndarray:
     return fftconvolve(a, k, mode="same")
 
 
+def fence_candidates(ctx: PipelineContext) -> np.ndarray:
+    """Candidate points for walls/fences, with the V3.3 GOAT shields applied BEFORE any shape test:
+    no green points, no fluffy plant volumes, nothing just beside a roof. Without these shields the
+    width/straightness tests also see the bushes and trees touching a wall (the v4 port's failure)."""
+    hag = ctx.hag
+    cand = ((~ctx.is_ground) & (ctx.labels == 0)
+            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
+    f = ctx.feats
+    if C.FENCE_FOLIAGE_SHIELD:
+        if "exg" in f and np.isfinite(f["exg"]).any():
+            cand &= ~(np.nan_to_num(f["exg"], nan=-1.0) >= C.FENCE_SHIELD_EXG)
+        vt = f.get("veg_total")
+        if vt is not None and "scattering" in f:
+            fluffy = (np.nan_to_num(f["scattering"], nan=0.0) >= C.FENCE_SHIELD_SCATTER) \
+                & (np.nan_to_num(vt, nan=-9.0) >= C.FENCE_SHIELD_PLANT)
+            cand &= ~fluffy
+    bf = ctx.rasters.get("bldg_final")
+    shield_n = 0
+    if bf is not None and bf.any():
+        shield = ndimage.distance_transform_edt(bf == 0) * ctx.grid.res <= C.FENCE_ROOF_SHIELD_M
+        shield_n = int((cand & shield.ravel()[ctx.cell]).sum())
+        cand &= ~shield.ravel()[ctx.cell]
+    ctx.reports["fence_candidates"] = {"points": int(cand.sum()), "near_roof_removed": shield_n}
+    return cand
+
+
 def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     """Walls and fences as thin, straight centre lines of the raised top-view mask.
 
@@ -48,8 +74,7 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     res = grid.res
     hag = ctx.hag
     shape = grid.shape
-    cand = ((~ctx.is_ground) & (ctx.labels == 0)
-            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
+    cand = fence_candidates(ctx)
     ci = np.flatnonzero(cand)
     if ci.size < 30:
         return cand, np.zeros(shape, bool)
@@ -86,7 +111,11 @@ def detect_wall_skeleton(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     length = np.sqrt(12.0 * l1) * res + res
     # top height along the piece must be fairly even and the piece must stand on the ground
     top_std = np.sqrt(np.maximum(ndimage.variance(np.where(np.isfinite(hmax), hmax, 0), lab, idx), 0))
-    base = ndimage.minimum(np.where(np.isfinite(hmin), hmin, np.inf), lab, idx)
+    # "stands on the ground": the lowest raised point within ~0.6 m to either side (a drone wall's
+    # centre line holds only its top; the face points reaching down land in the neighbouring cells)
+    kb = 2 * max(1, int(round(C.FENCE_BASE_SEARCH_M / res))) + 1
+    hmin_near = ndimage.minimum_filter(np.where(np.isfinite(hmin), hmin, np.inf), size=kb)
+    base = ndimage.minimum(hmin_near, lab, idx)
     keep = ((length >= C.FENCE_PIECE_MIN_M) & ((lin >= C.FENCE_MIN_LINEARITY) | (length < 2 * C.FENCE_PIECE_MIN_M))
             & (top_std <= C.FENCE_MAX_TOP_STD_M) & (base <= C.FENCE_MAX_BASE_HAG))
     lut = np.zeros(n + 1, bool)
@@ -111,14 +140,8 @@ def detect_wall_ribbons(ctx: PipelineContext) -> tuple[np.ndarray, np.ndarray]:
     grid = ctx.grid
     res = grid.res
     hag = ctx.hag
-    cand = ((~ctx.is_ground) & (ctx.labels == 0)
-            & (hag >= C.FENCE_CAND_MIN_HAG) & (hag <= C.FENCE_CAND_MAX_HAG))
-    bf = ctx.rasters.get("bldg_final")
-    shield_n = 0
-    if bf is not None and bf.any():
-        shield = ndimage.distance_transform_edt(bf == 0) * res <= C.FENCE_ROOF_SHIELD_M
-        shield_n = int((cand & shield.ravel()[ctx.cell]).sum())
-        cand &= ~shield.ravel()[ctx.cell]
+    cand = fence_candidates(ctx)
+    shield_n = ctx.reports["fence_candidates"]["near_roof_removed"]
     ci = np.flatnonzero(cand)
     shape = grid.shape
     if ci.size < 30:
@@ -187,7 +210,18 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     grid = ctx.grid
     res = grid.res
     mod = ctx.modality
-    cand, ribbon = detect_wall_skeleton(ctx) if C.FENCE_DETECTOR == "skeleton" else detect_wall_ribbons(ctx)
+    if C.FENCE_DETECTOR == "both":
+        cand, rib_a = detect_wall_ribbons(ctx)
+        pass_a = ctx.reports.get("fence_seed_pass")
+        _, rib_b = detect_wall_skeleton(ctx)
+        ctx.reports["fence_seed_pass"] = {"window": pass_a, "skeleton": ctx.reports.get("fence_seed_pass"),
+                                          "cells_window": int(rib_a.sum()), "cells_skeleton": int(rib_b.sum()),
+                                          "cells_both": int((rib_a & rib_b).sum())}
+        ribbon = rib_a | rib_b
+    elif C.FENCE_DETECTOR == "skeleton":
+        cand, ribbon = detect_wall_skeleton(ctx)
+    else:
+        cand, ribbon = detect_wall_ribbons(ctx)
     segl, m = ndimage.label(ribbon, structure=np.ones((3, 3), int))
     if m == 0:
         ctx.reports["fence_decisions"] = {}
@@ -219,6 +253,17 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
         c = np.bincount(pt_seg[ok], minlength=m + 1)[1:]
         return np.where(c > 0, s / np.maximum(c, 1), np.nan)
 
+    def seg_median(v: np.ndarray | None) -> np.ndarray:
+        if v is None:
+            return np.full(m, np.nan)
+        ok = (pt_seg > 0) & np.isfinite(v)
+        if not ok.any():
+            return np.full(m, np.nan)
+        s_ = pd.Series(v[ok]).groupby(pt_seg[ok]).median()
+        out = np.full(m, np.nan)
+        out[s_.index.values - 1] = s_.values
+        return out
+
     f = ctx.feats
     mr = seg_mean(f.get("multi_return")) if mod == "airborne_lidar" else np.full(m, np.nan)
     if "ndvi" in f:
@@ -234,13 +279,23 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     hedge = (thick >= C.HEDGE_MIN_THICK_M) & (green | porous)
     mesh = (thick <= C.MESH_MAX_THICK_M) & ~green
     veto = np.where(hedge & ~mesh, C.HEDGE_VETO_SCORE, 0.0)
+    exg_med = seg_median(f.get("exg"))
+    veto = np.where(np.nan_to_num(exg_med, nan=-1.0) >= C.FENCE_SEG_MAX_EXG, C.HEDGE_VETO_SCORE, veto)
     scores = {
         "goat": np.full(m, C.FENCE_GOAT_SCORE, np.float32),
         "dales": np.clip(logit(dales_f), C.FENCE_DALES_MIN_SCORE, C.SCORE_CLIP) if np.isfinite(dales_f).any() else None,
         "veto": veto.astype(np.float32),
     }
     total, contrib = fuse(scores, weights_for(C.FENCE_WEIGHTS, mod), C.FENCE_PRIOR)
-    too_small = (length < C.FENCE_MIN_LENGTH_M) | (height < C.FENCE_MIN_HEIGHT_M)
+    # V3.3: shorter stubs are fine when they run into a building (compound walls)
+    bt = ctx.rasters.get("bldg_final")
+    if bt is not None and bt.any():
+        near_b = ndimage.distance_transform_edt(bt == 0) * res <= C.FENCE_TOUCH_BLDG_M
+        touches = ndimage.maximum(near_b.astype(np.uint8), segl, idx) > 0
+    else:
+        touches = np.zeros(m, bool)
+    min_len = np.where(touches, C.FENCE_MIN_LENGTH_TOUCH_M, C.FENCE_MIN_LENGTH_M)
+    too_small = (length < min_len) | (height < C.FENCE_MIN_HEIGHT_M)
     bwall = ~too_small & (roof_frac >= C.FENCE_PARAPET_ROOF_FRAC)
     is_fence = ~too_small & ~bwall & (total > 0)
     decision = np.where(too_small, "too_small", np.where(bwall, "building_wall",
@@ -258,7 +313,7 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     df = pd.DataFrame({
         "cx": ndimage.mean(X, segl, idx), "cy": ndimage.mean(Y, segl, idx),
         "length_m": length, "area_m2": area, "thick_m": thick, "height_m": height,
-        "roof_frac": roof_frac, "mr_mean": mr, "green_mean": green_v, "dales_fence": dales_f,
+        "roof_frac": roof_frac, "touches_bldg": touches, "mr_mean": mr, "green_mean": green_v, "dales_fence": dales_f,
         **{f"w_{k}": v for k, v in contrib.items()}, "total": total, "decision": decision,
     }, index=pd.Index(idx, name="seg_id"))
     df.to_csv(os.path.join(ctx.out_dir, "fence_segments.csv"))

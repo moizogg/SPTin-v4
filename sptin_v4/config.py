@@ -360,8 +360,17 @@ DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fe
 FENCE_CAND_MIN_HAG = 0.25
 FENCE_CAND_MAX_HAG = 3.8
 FENCE_ROOF_SHIELD_M = 0.9         # candidate points this close to a building are never fence
-FENCE_DETECTOR = "skeleton"       # "skeleton" (thin centre lines, robust to neighbours) or "window" (old)
-FENCE_PIECE_MIN_M = 1.5           # straight centre-line piece length kept as wall evidence
+FENCE_DETECTOR = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
+# V3.3 GOAT shields, applied to the candidate pool before any shape test
+FENCE_FOLIAGE_SHIELD = True
+FENCE_SHIELD_EXG = 0.055          # raw ExG at or above this = green leaf, never wall
+FENCE_SHIELD_SCATTER = 0.28       # fluffy plant volume: scattering at or above this ...
+FENCE_SHIELD_PLANT = 1.0          # ... and plant score (log-odds) at or above this
+FENCE_SEG_MAX_EXG = 0.045         # a segment whose median raw ExG reaches this is a hedge
+FENCE_TOUCH_BLDG_M = 1.25         # a segment this close to a building may be a short stub ...
+FENCE_MIN_LENGTH_TOUCH_M = 1.4    # ... of at least this length
+FENCE_PIECE_MIN_M = 1.0           # straight centre-line piece length kept as wall evidence (segments still need FENCE_MIN_LENGTH_M)
+FENCE_BASE_SEARCH_M = 0.6         # look this far to each side of a centre line for points reaching the ground
 FENCE_WINDOW_M = 2.25
 FENCE_SEED_MIN_CELLS = 5
 FENCE_SEED_MIN_HMAX = 0.45
