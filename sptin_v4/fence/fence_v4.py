@@ -469,6 +469,10 @@ def decide_ridge_walls(ctx: PipelineContext) -> pd.DataFrame:
     hp = ctx.hag[pool]
     f = ctx.feats
     vt = np.nan_to_num(f.get("veg_total", np.zeros(ctx.n))[pool], nan=0.0)
+    if C.FENCE_PLANT_BY_GREEN[mod]:
+        # drone wall skins score plant-like (smooth-skin geometry, texture); greenness is the reliable cue there
+        from sptin_v4.vegetation.veg_engine import is_green
+        vt = np.where(is_green(ctx)[pool], 9.0, 0.0)
     gr = f.get("exg_rel")
     gr = np.nan_to_num(gr[pool], nan=0.0) if gr is not None else np.zeros(pool.size)
     mr = f.get("multi_return")

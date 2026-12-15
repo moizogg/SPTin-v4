@@ -389,6 +389,7 @@ FENCE_V_COVER = (0.4, 0.8, -1.0, 0.5)        # share of 0.5 m bins with a top
 FENCE_LOW_WALL_M = 1.0            # walls lower than this ...
 FENCE_LOW_WALL_MIN_LEN_M = 4.0    # ... need this length, else
 FENCE_LOW_WALL_SCORE = -1.0
+FENCE_PLANT_BY_GREEN = {"airborne_lidar": False, "uav_photogrammetry": True}   # "plant-like" = plant score (lidar) or clearly green (drone)
 FENCE_V_PLANT_MIN = 1.5           # median plant score at or above this = plant-like top
 FENCE_V_PLANT_SCORE = -1.5
 FENCE_HEDGE_MIN_WIDTH = 0.35      # green / porous only vetoes when the crest is not paper-thin (chain-link)
