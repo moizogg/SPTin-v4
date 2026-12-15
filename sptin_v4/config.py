@@ -359,7 +359,7 @@ DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fe
 # ---------- fence detector (vectorized port of the V3.3 GOAT engine) ----------
 FENCE_CAND_MIN_HAG = 0.25
 FENCE_CAND_MAX_HAG = 3.8
-FENCE_ROOF_SHIELD_M = 0.9         # candidate points this close to a building are never fence
+FENCE_ROOF_SHIELD_M = 0.3         # Phase 5 already labels facades; a wide margin here hid compound walls that touch houses (V3.3 used 0.9)
 FENCE_DETECTOR = "both"           # "window" (V3.3 GOAT 2.25 m window), "skeleton" (thin centre lines) or "both" (union)
 # V3.3 GOAT shields, applied to the candidate pool before any shape test
 FENCE_FOLIAGE_SHIELD = True
