@@ -377,6 +377,12 @@ FENCE_SHAPE_BAND_M = 0.6          # height band: structure within +-this of a ce
 FENCE_SHAPE_RIM_DH = 1.0          # a thin rim next to something this much taller is a (smeared) roof edge
 FENCE_SHAPE_MAX_HUG = 0.5         # pieces with this share of cells near a building are building edges
 FENCE_SHAPE_SPT_FENCE_P = 0.4      # lidar: points SPT calls fence at least this sure are not plant (mesh fences look porous)
+FENCE_SHAPE_MESH_MAX_W_M = 1.0    # lidar: a plant-looking thin piece is a mesh fence when no wider than this (or 1.5 cells) ...
+FENCE_SHAPE_MESH_MIN_LEN_M = 5.0  # ... at least this long ...
+FENCE_SHAPE_MESH_MAX_GREEN = 0.3  # ... and (with RGB) mostly not green
+FENCE_SHAPE_MIN_SPAN_M = 1.0      # a wall/fence is a sheet: its points spread at least this much in height ...
+FENCE_SHAPE_MIN_SPAN_FRAC = 0.5   # ... or this share of its height for low walls (a wire is a thin band)
+FENCE_SHAPE_JOIN_DZ_M = {"airborne_lidar": 0.5, "uav_photogrammetry": None}   # neighbouring thin cells belong to one piece only when their tops differ by at most this (None = off: drone tops too noisy)
 FENCE_SHAPE_POINT_MIN_H = 0.25    # wall points: undecided points at least this high in wall cells
 # --- ridge detector ---
 FENCE_RIDGE_SIDE_MIN_M = 0.6      # a crest must stand above the lowest point between these distances on both sides

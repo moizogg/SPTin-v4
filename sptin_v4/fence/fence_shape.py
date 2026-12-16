@@ -38,6 +38,31 @@ def _disk(diam_m: float, res: float) -> np.ndarray:
     return (xx ** 2 + yy ** 2) <= r * r + 0.5
 
 
+def _label_by_height(mask: np.ndarray, t: np.ndarray, dz: float):
+    """Connected pieces of ``mask`` (8-neighbours) that only join where neighbouring tops differ by at
+    most ``dz``: a 2 m fence crossed by a wire or touching a gantry stays its own piece."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    H, W = mask.shape
+    idx = np.full(mask.shape, -1, np.int64)
+    nz = np.flatnonzero(mask.ravel())
+    idx.ravel()[nz] = np.arange(nz.size)
+    a_l, b_l = [], []
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        y0, y1 = 0, H - dy
+        x0, x1 = max(0, -dx), W - max(0, dx)
+        A = (slice(y0, y1), slice(x0, x1))
+        B = (slice(y0 + dy, y1 + dy), slice(x0 + dx, x1 + dx))
+        ok = mask[A] & mask[B] & (np.abs(t[A] - t[B]) <= dz)
+        a_l.append(idx[A][ok]); b_l.append(idx[B][ok])
+    a_, b_ = np.concatenate(a_l), np.concatenate(b_l)
+    g = coo_matrix((np.ones(a_.size), (a_, b_)), shape=(nz.size, nz.size))
+    k, lab = connected_components(g, directed=False)
+    comp = np.zeros(mask.shape, np.int64)
+    comp.ravel()[nz] = lab + 1
+    return comp, int(k)
+
+
 def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     g = ctx.grid
     res, (H, W) = g.res, g.shape
@@ -76,7 +101,14 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     top = np.full(n_cells, -np.inf)
     np.maximum.at(top, cell[raised], hag[raised])
     plant_cell = n_p > C.FENCE_SHAPE_PLANT_SHARE * np.maximum(n_r, 1)
-    struct = ((n_r > 0) & ~plant_cell).reshape(H, W)
+    green_mode = bool(_per(C.FENCE_PLANT_BY_GREEN, mod))
+    # lidar: see-through mesh fences vote "plant" by shape, so plant cells stay in and each thin piece
+    # is judged by how thin it really is (drone: plants are known by colour and kept out)
+    struct = ((n_r > 0) & (~plant_cell | (not green_mode))).reshape(H, W)
+    green_share = np.zeros(n_cells)
+    if ctx.rgb is not None and not green_mode:
+        from sptin_v4.vegetation.veg_engine import is_green
+        green_share = np.bincount(cell[raised & is_green(ctx)], minlength=n_cells) / np.maximum(n_r, 1)
     # one-cell holes inside a wall (no points there) do not break it
     empty = (np.bincount(cell, minlength=n_cells) == 0).reshape(H, W)
     struct |= ndimage.binary_closing(struct, structure=np.ones((3, 3), bool)) & empty
@@ -111,7 +143,8 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
         taller |= near & thin & (t >= lvl - band / 4) & (t < lvl + band / 4)
 
     # --- 3. thin pieces -> walls
-    comp, m = ndimage.label(thin, structure=np.ones((3, 3), bool))
+    dz = _per(C.FENCE_SHAPE_JOIN_DZ_M, mod)
+    comp, m = _label_by_height(thin, t, dz if dz is not None else np.inf)
     dec = np.zeros(m + 1, object)
     dbg = np.zeros((H, W), np.uint8)
     rows = []
@@ -130,6 +163,18 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
         outside = np.isin(lab_o, border_ids[border_ids > 0])
         near_out = ndimage.binary_dilation(outside, iterations=max(1, int(round(C.FENCE_SHAPE_EDGE_M / res))))
         cut = ndimage.mean(near_out.astype(float), comp, ids)
+        pshare = ndimage.mean(plant_cell.reshape(H, W).astype(float), comp, ids)
+        # a fence or wall stands on the ground: its cells have points low down too; a wire hangs free
+        # vertical spread of the piece's points: a fence/wall is a sheet from low down to its top, a
+        # wire is a thin band (lidar often misses a mesh's lower part, so the sheet need not reach the ground)
+        pc_ = comp.ravel()[cell]
+        sel = pool & (pc_ > 0) & (hag >= C.FENCE_SHAPE_POINT_MIN_H)
+        qq = pd.Series(hag[sel]).groupby(pc_[sel]).quantile([0.05, 0.95]).unstack()
+        span = np.zeros(m)
+        span[qq.index.values - 1] = (qq[0.95] - qq[0.05]).values
+        lshare = span / np.maximum(height, 0.1)
+        gshare = ndimage.mean(green_share.reshape(H, W), comp, ids)
+        mesh_w = max(C.FENCE_SHAPE_MESH_MAX_W_M, 1.5 * res)
         for i in range(m):
             if length[i] < C.FENCE_SHAPE_MIN_LEN_M:
                 d = "too_small"
@@ -143,12 +188,17 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
                 d = "too_low"
             elif height[i] > max_h:
                 d = "too_wide"
+            elif span[i] < min(C.FENCE_SHAPE_MIN_SPAN_M, C.FENCE_SHAPE_MIN_SPAN_FRAC * height[i]):
+                d = "hanging"
+            elif pshare[i] > 0.5 and not (width[i] <= mesh_w and length[i] >= C.FENCE_SHAPE_MESH_MIN_LEN_M
+                                          and gshare[i] < C.FENCE_SHAPE_MESH_MAX_GREEN):
+                d = "plant"
             else:
                 d = "fence"
             dec[i + 1] = d
             rows.append({"length_m": length[i], "thick_m": width[i], "height_m": height[i],
-                         "roof_frac": hug[i], "cut_frac": cut[i], "decision": d})
-        code = {"fence": 1, "too_wide": 2, "too_low": 2, "too_small": 3, "building_edge": 4, "tile_edge": 5}
+                         "roof_frac": hug[i], "cut_frac": cut[i], "plant_share": pshare[i], "span_m": span[i], "decision": d})
+        code = {"fence": 1, "too_wide": 2, "too_low": 2, "too_small": 3, "building_edge": 4, "tile_edge": 5, "plant": 6, "hanging": 2}
         cmap = np.zeros(m + 1, np.uint8)
         for i in range(1, m + 1):
             cmap[i] = code[dec[i]]
@@ -156,11 +206,13 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     wall_cells = (dbg == 1).ravel()
 
     # --- 4. points
-    put = pool & wall_cells[cell] & (hag >= C.FENCE_SHAPE_POINT_MIN_H) & ~plant_pt
+    put = pool & wall_cells[cell] & (hag >= C.FENCE_SHAPE_POINT_MIN_H)
+    if green_mode:
+        put &= ~plant_pt
     lab[put] = C.CLS_FENCE
     ctx.rasters["fence_debug"] = dbg
-    ctx.reports["fence_debug_legend"] = {1: "wall (no roof)", 2: "too low / too tall / too wide", 3: "too short",
-                                         4: "roof edge", 5: "cut by scan edge", 6: "-"}
+    ctx.reports["fence_debug_legend"] = {1: "wall (no roof)", 2: "too low / too tall / too wide / hanging (wire)", 3: "too short",
+                                         4: "roof edge", 5: "cut by scan edge", 6: "plant (hedge)"}
     df = pd.DataFrame(rows)
     counts = df["decision"].value_counts().to_dict() if len(df) else {}
     ctx.reports["fence_decisions"] = counts
