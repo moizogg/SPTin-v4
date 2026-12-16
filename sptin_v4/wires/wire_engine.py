@@ -463,6 +463,7 @@ def detect_towers(ctx: PipelineContext) -> None:
     tower = np.zeros(ctx.n, bool)
     diag = []
     n_t = 0
+    n_hang = 0
     for bi in range(bnd.size - 1):
         pts = sidx[bnd[bi]:bnd[bi + 1]]
         i = int(pc[pts[0]])
@@ -509,10 +510,23 @@ def detect_towers(ctx: PipelineContext) -> None:
         bidx = np.flatnonzero(box)
         is_seed = np.isin(bidx, pts)
         grown = _grow_down(ctx.xyz[bidx], hag[bidx], is_seed, C.TOWER_VOXEL_M)
-        tower[bidx[grown]] = True
+        gidx = bidx[grown]
+        base = float(hag[gidx].min()) if gidx.size else 99.0
+        if base > C.TOWER_MAX_BASE_HAG:
+            # nothing reaches down to the ground: a clump of wire points hanging in the air next to a
+            # pole (where several wires meet and the fit missed them), not a standing structure
+            hang = gidx if through + n_end > 0 else gidx[:0]
+            lab[hang] = C.CLS_WIRE
+            und[hang] = False
+            n_hang += int(hang.size)
+            rec["decision"] = f"rejected: hanging (lowest point {base:.1f} m above ground), {int(hang.size)} points -> wire"
+            diag.append(rec)
+            continue
+        tower[gidx] = True
         n_t += 1
         rec["decision"] = f"tower ({'pylon' if pylon else 'gantry'}): {n_end} wire ends, {through} through, {int(grown.sum())} points"
         diag.append(rec)
+    ctx.reports["hanging_wire_points"] = n_hang
     diag.sort(key=lambda r: -r["top_m"])
     ctx.reports["tower_candidates"] = diag[:25]
     lab[tower] = C.CLS_TOWER

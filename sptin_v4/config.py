@@ -578,6 +578,7 @@ TOWER_GROW_MARGIN_M = 2.0          # ... search box around the seed ...
 TOWER_AREA_JUMP = 2.2              # ... a slice more than this x wider than the one above is clutter ...
 TOWER_AREA_JUMP_MIN_M2 = 25.0      # ... (only when it is also bigger than this)
 TOWER_POINT_MIN_HAG = 0.3
+TOWER_MAX_BASE_HAG = 3.0          # a tower/pole stands on the ground: its lowest point must be at most this high
 TOWER_WIRE_EXTEND_M = 30.0         # before towers: points on a wire's curve up to this far past its fitted ends are wire
 
 # --- poles (wire_engine.detect_poles)
