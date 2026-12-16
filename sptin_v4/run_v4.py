@@ -110,7 +110,12 @@ def _write_summary(ctx: PipelineContext, extra: dict) -> None:
             return [clean(x) for x in v]
         return v
     rep = {k: v for k, v in ctx.reports.items() if k != "modality_raw"}
-    summary = {"input": ctx.in_path, "points": ctx.n, "modality": ctx.modality, "grid_res_m": ctx.grid.res,
+    try:
+        import resource
+        peak_gb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)   # Linux: kB
+    except Exception:  # noqa: BLE001
+        peak_gb = None
+    summary = {"input": ctx.in_path, "points": ctx.n, "peak_rss_gb": peak_gb, "modality": ctx.modality, "grid_res_m": ctx.grid.res,
                "timings_s": ctx.timings, **clean(rep), **clean(extra)}
     with open(os.path.join(ctx.out_dir, "run_summary.json"), "w") as fh:
         json.dump(summary, fh, indent=2, default=str)

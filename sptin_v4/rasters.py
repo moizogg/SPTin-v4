@@ -103,7 +103,9 @@ def build_rasters(ctx: PipelineContext) -> None:
     penetration = grid.rasterize(below_gap, v_cell, "mean")
     penetration[ndsm < (2.0 * C.PENETRATION_GAP_MIN_M)] = np.nan
 
-    step_win = 2 * max(1, round(C.STEP_SEARCH_M / grid.res)) + 1
+    # reach at least STEP_SEARCH_M whatever the cell size (rounding down made coarse grids, i.e. thin
+    # files, miss smeared roof edges)
+    step_win = 2 * max(1, int(np.ceil(C.STEP_SEARCH_M / grid.res - 1e-6))) + 1
     step_edge = (
         ((dsm - minimum_filter(dsm, size=step_win)) >= C.STEP_DROP_M)
         & (ndsm >= C.CAND_MIN_HAG)

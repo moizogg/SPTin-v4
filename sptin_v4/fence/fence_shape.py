@@ -38,6 +38,27 @@ def _disk(diam_m: float, res: float) -> np.ndarray:
     return (xx ** 2 + yy ** 2) <= r * r + 0.5
 
 
+def _sheet_thickness(ctx, pool: np.ndarray, pc: np.ndarray, cid: int) -> float:
+    """How thick a piece really is, from its points: median over sample points of the smallest spread
+    (std) of the points within 1 m around them, seen from above. A mesh fence is a sheet (~0.1-0.2 m,
+    lidar noise included); a hedge fills a volume (>= 0.25 m)."""
+    from scipy.spatial import cKDTree
+    idx = np.flatnonzero(pool & (pc == cid) & (ctx.hag >= C.FENCE_SHAPE_POINT_MIN_H))
+    if idx.size < 8:
+        return np.inf
+    P = ctx.xyz[idx, :2] - ctx.xyz[idx, :2].mean(0)
+    tree = cKDTree(P)
+    rng = np.random.default_rng(0)
+    out = []
+    for j in rng.choice(idx.size, min(C.FENCE_SHAPE_THICK_SAMPLES, idx.size), replace=False):
+        nb = tree.query_ball_point(P[j], C.FENCE_SHAPE_THICK_R_M)
+        if len(nb) < 8:
+            continue
+        Q = P[nb] - P[nb].mean(0)
+        out.append(np.sqrt(max(np.linalg.eigvalsh(Q.T @ Q / len(Q))[0], 0.0)))
+    return float(np.median(out)) if out else np.inf
+
+
 def _label_by_height(mask: np.ndarray, t: np.ndarray, dz: float):
     """Connected pieces of ``mask`` (8-neighbours) that only join where neighbouring tops differ by at
     most ``dz``: a 2 m fence crossed by a wire or touching a gantry stays its own piece."""
@@ -191,7 +212,8 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
             elif span[i] < min(C.FENCE_SHAPE_MIN_SPAN_M, C.FENCE_SHAPE_MIN_SPAN_FRAC * height[i]):
                 d = "hanging"
             elif pshare[i] > 0.5 and not (width[i] <= mesh_w and length[i] >= C.FENCE_SHAPE_MESH_MIN_LEN_M
-                                          and gshare[i] < C.FENCE_SHAPE_MESH_MAX_GREEN):
+                                          and gshare[i] < C.FENCE_SHAPE_MESH_MAX_GREEN
+                                          and _sheet_thickness(ctx, pool, pc_, i + 1) <= C.FENCE_SHAPE_MESH_MAX_THICK_M):
                 d = "plant"
             else:
                 d = "fence"

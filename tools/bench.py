@@ -79,8 +79,19 @@ def make_variant(name: str, src: str, kind: str, out_dir: str) -> tuple[str | No
             return None, f"point format {las.point_format.id} has no RGB to remove"
         las = laspy.convert(las, point_format_id=to)
     elif kind == "shifted":
-        las.header.offsets = np.asarray(las.header.offsets) + np.array([5.0e5, 4.0e6, 0.0])
+        # same raw integers, header offset moved: every coordinate shifts by (+500 km, +4000 km)
+        import copy
+        hdr = copy.deepcopy(las.header)
+        hdr.offsets = np.asarray(hdr.offsets) + np.array([5.0e5, 4.0e6, 0.0])
+        x0 = float(np.asarray(las.x).min())
+        las = laspy.LasData(hdr, points=las.points.copy())
+        if abs(float(np.asarray(las.x).min()) - x0 - 5.0e5) > 0.01:
+            return None, "could not shift coordinates cleanly"
     las.write(dst)
+    if kind == "shifted":
+        chk = laspy.read(dst)
+        if abs(float(np.asarray(chk.x).min()) - x0 - 5.0e5) > 0.01:
+            return None, "shifted file did not keep its coordinates"
     pp = _parent_probs(stem)
     note = f"{int(keep.sum()):,} points"
     if pp is not None:
@@ -153,6 +164,7 @@ def run_job(job: Job, threads: int, log_dir: str, lock: threading.Lock) -> None:
                    spt="yes" if s.get("dales_ok") else "no")
         for c, v in (s.get("class_share") or {}).items():
             res[f"c{c}"] = round(100 * float(v), 1)
+        res["peak_gb"] = s.get("peak_rss_gb")
         res["slowest"] = max((s.get("timings_s") or {"-": 0}).items(), key=lambda kv: kv[1])[0]
     else:
         err = [t for t in tail if "Error" in t or "error" in t]
@@ -223,37 +235,56 @@ def main() -> None:
                 tqdm.write(f"  skip {nm}_{k}: {note}")
             bar.update(1)
 
-    # 2. how many at once: cores, and memory (about 1.6 KB per point per run, measured on Multan/cables)
+    # 2. scheduling: biggest first; a file starts when a core is free and its estimated memory fits
+    # beside the running ones (small files fill in next to big ones). The estimate per point is learnt
+    # from each finished run's measured peak memory.
     sizes = {j.name: _n_points(j.path) for j in jobs}
     jobs.sort(key=lambda j: -sizes[j.name])
     mem = _mem_available_gb()
-    by_mem = max(1, int(mem * 0.8 / max(1e-3, sizes[jobs[0].name] * 1.6e-6)))
-    workers = a.workers or max(1, min(len(jobs), cpus, by_mem))
-    threads = max(1, cpus // workers)
-    print(f"Running {len(jobs)} files, {workers} at a time ({threads} threads each), {mem:.0f} GB RAM free")
+    budget = mem * 0.85
+    per_pt = [1.6e-6]                      # GB per point, first guess
+    slots = a.workers or cpus
+    threads = max(1, cpus // min(slots, len(jobs)))
+    print(f"Running {len(jobs)} files, up to {slots} at a time ({threads} threads each), {mem:.0f} GB RAM free")
 
     lock = threading.Lock()
     total = len(jobs) * len(STAGES)
-    with ThreadPoolExecutor(max_workers=workers) as ex, tqdm(total=total, desc="bench", ncols=110,
-                                                            bar_format="{l_bar}{bar}| {elapsed}<{remaining} {postfix}") as bar:
-        for j in jobs:
-            ex.submit(run_job, j, threads, logs, lock)
+    waiting = list(jobs)
+    running: dict[str, float] = {}
+    threads_list = []
+    with tqdm(total=total, desc="bench", ncols=110,
+              bar_format="{l_bar}{bar}| {elapsed}<{remaining} {postfix}") as bar:
         reported: set[str] = set()
         while True:
+            # start what fits
+            for j in list(waiting):
+                if len(running) >= slots:
+                    break
+                est = sizes[j.name] * per_pt[0]
+                if running and sum(running.values()) + est > budget:
+                    continue
+                waiting.remove(j)
+                running[j.name] = est
+                t = threading.Thread(target=run_job, args=(j, threads, logs, lock), daemon=True)
+                t.start()
+                threads_list.append(t)
             with lock:
                 done_stages = sum(min(max(j.stage, 0), len(STAGES)) for j in jobs)
-                running = [f"{j.name}:{STAGES[j.stage] if 0 <= j.stage < len(STAGES) else 'start'}"
-                           for j in jobs if j.state == "running"]
+                now = [f"{j.name}:{STAGES[j.stage] if 0 <= j.stage < len(STAGES) else 'start'}"
+                       for j in jobs if j.state == "running"]
                 finished = [j for j in jobs if j.state == "done" and j.name not in reported]
             bar.n = done_stages
-            bar.set_postfix_str(" | ".join(running)[:200])
+            bar.set_postfix_str(" | ".join(now)[:200])
             bar.refresh()
             for j in finished:
                 r = j.result
+                running.pop(j.name, None)
+                if r.get("peak_gb") and sizes[j.name] > 1e5:
+                    per_pt[0] = max(per_pt[0] * 0.5, 1.2 * r["peak_gb"] / sizes[j.name])
                 mark = "OK " if r["status"] == "OK" else "!! "
                 tqdm.write(f"{mark}{j.name:22s} {r['status']:15s} {r['seconds']:5d} s  "
-                           + (f"fence {r.get('c20')}%  bldg {r.get('c6')}%  cls1 {r.get('c1')}%  spt {r.get('spt')}"
-                              if r["status"] != "CRASH" else r.get("error", "")))
+                           + (f"fence {r.get('c20')}%  bldg {r.get('c6')}%  cls1 {r.get('c1')}%  spt {r.get('spt')}  "
+                              f"peak {r.get('peak_gb', '?')} GB" if r["status"] != "CRASH" else r.get("error", "")))
                 reported.add(j.name)
             if len(reported) == len(jobs):
                 break
@@ -262,7 +293,7 @@ def main() -> None:
     # 3. results
     import pandas as pd
     df = pd.DataFrame([j.result for j in jobs])
-    lead = ["file", "status", "seconds", "points", "spt", "c1", "c2", "c3", "c4", "c5", "c6", "c20", "slowest", "note", "error"]
+    lead = ["file", "status", "seconds", "points", "peak_gb", "spt", "c1", "c2", "c3", "c4", "c5", "c6", "c20", "slowest", "note", "error"]
     df = df[[c for c in lead if c in df.columns]]
     df.to_csv(os.path.join(a.out, "results.csv"), index=False)
     with pd.option_context("display.width", 250, "display.max_colwidth", 60):

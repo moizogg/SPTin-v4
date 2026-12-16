@@ -92,7 +92,12 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
     rough = R["rough"]
     jump = R["jump"]
     elevated = ndsm >= C.CAND_MIN_HAG
-    smooth = np.nan_to_num(rough, nan=np.inf) <= C.CAND_SMOOTH_MAX_ROUGH[mod]
+    # roughness is measured on k neighbours of a voxel-thinned cloud; on thinner files the voxel (and so
+    # the neighbourhood) is bigger and flat roofs read rougher: loosen the limit in proportion, never tighten
+    vox = float(ctx.reports.get("rough_voxel_m") or C.CAND_ROUGH_REF_VOXEL_M[mod])
+    rough_max = C.CAND_SMOOTH_MAX_ROUGH[mod] * max(1.0, vox / C.CAND_ROUGH_REF_VOXEL_M[mod])
+    ctx.reports["cand_smooth_max_rough"] = round(rough_max, 4)
+    smooth = np.nan_to_num(rough, nan=np.inf) <= rough_max
     seed = elevated & smooth & (jump < C.CAND_SPLIT_JUMP_M)
     seed = ndimage.binary_opening(seed, structure=np.ones((2, 2), bool))
 
