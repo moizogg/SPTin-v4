@@ -274,8 +274,124 @@ def detect_wires(ctx: PipelineContext) -> None:
     logger.info("Wires: %s", ctx.reports["wires"])
 
 
+def _obb(xy: np.ndarray) -> tuple[float, float]:
+    """Oriented box (2D PCA) side lengths (major, minor) of a set of points / cell centres."""
+    if len(xy) < 3:
+        return 0.0, 0.0
+    c = xy - xy.mean(0)
+    w, v = np.linalg.eigh(np.cov(c.T))
+    p = c @ v[:, ::-1]
+    span = p.max(0) - p.min(0)
+    return float(span[0]), float(span[1])
+
+
+def _wire_ends(spans) -> np.ndarray:
+    ends = []
+    for sp in spans:
+        lo = sp["smin"] - sp.get("walk", (0, 0))[0]
+        hi = sp["smax"] + sp.get("walk", (0, 0))[1]
+        for t in (lo, hi):
+            xy = sp["o"][:2] + sp["c"] + sp["u"] * t
+            z = sp["o"][2] + sp["poly"][0] * t * t + sp["poly"][1] * t + sp["poly"][2]
+            ends.append((xy[0], xy[1], z))
+    return np.asarray(ends)
+
+
+def _wire_gate(spans, ends: np.ndarray, wxy: np.ndarray, ztop: float) -> tuple[int, int]:
+    """(wire ends within TOWER_ATTACH_M of the cells, fitted wires passing over the cells that the
+    structure reaches up to)."""
+    from scipy.spatial import cKDTree
+    d, _ = cKDTree(wxy).query(ends[:, :2], k=1)
+    n_end = int((d <= C.TOWER_ATTACH_M).sum())
+    through = 0
+    for sp in spans:
+        o_ = sp["o"]
+        dxy = wxy - o_[:2] - sp["c"]
+        t = dxy @ sp["u"]
+        lat = np.abs(dxy @ np.array([-sp["u"][1], sp["u"][0]]))
+        lo = sp["smin"] - sp.get("walk", (0, 0))[0] - C.TOWER_ATTACH_M
+        hi = sp["smax"] + sp.get("walk", (0, 0))[1] + C.TOWER_ATTACH_M
+        on = (lat <= C.TOWER_ATTACH_M) & (t >= lo) & (t <= hi)
+        if not on.any():
+            continue
+        tt = t[on]
+        zw = o_[2] + sp["poly"][0] * tt * tt + sp["poly"][1] * tt + sp["poly"][2]
+        if ztop >= float(zw.min()) - C.TOWER_REACH_BELOW_WIRE_M:
+            through += 1
+    return n_end, through
+
+
+def _grow_down(P: np.ndarray, H: np.ndarray, seed: np.ndarray, vox: float) -> np.ndarray:
+    """Grow a tower from its upper seed points downward through 0.5 m voxels, one 1 m height slice at a
+    time. If a slice suddenly spreads much wider than the one above (legs reaching a yard, brush or a
+    building), only voxels straight under the slice above are taken. Returns a point mask."""
+    v = np.floor((P - P.min(0)) / vox).astype(np.int64)
+    dims = v.max(0) + 3
+    key = ((v[:, 0] + 1) * dims[1] + (v[:, 1] + 1)) * dims[2] + (v[:, 2] + 1)
+    uk, inv = np.unique(key, return_inverse=True)
+    vh = np.zeros(uk.size)
+    np.add.at(vh, inv, H)
+    vh /= np.bincount(inv, minlength=uk.size)
+    acc = np.zeros(uk.size, bool)
+    acc[np.unique(inv[seed])] = True
+    vx = (uk // (dims[1] * dims[2])) - 1
+    vy = (uk // dims[2]) % dims[1] - 1
+    xy_key = vx * dims[1] + vy
+
+    def has(keys):
+        pos = np.minimum(np.searchsorted(uk, keys), uk.size - 1)
+        return (uk[pos] == keys) & acc[pos]
+
+    seed_h = vh[acc].min() if acc.any() else 0.0
+    prev_xy = np.unique(xy_key[acc & (vh < seed_h + 1.0)])
+    for h in np.arange(np.floor(seed_h) - 1.0, -1.0, -1.0):
+        sl = np.flatnonzero(~acc & (vh >= h) & (vh < h + 1.0))
+        if sl.size == 0:
+            continue
+        touch = np.zeros(sl.size, bool)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (1, 2):
+                    touch |= has(uk[sl] + (dx * dims[1] + dy) * dims[2] + dz)
+        if not touch.any():
+            continue
+        # spread within the slice from the touching voxels (connected 26-neighbours inside the slice)
+        sk = uk[sl]
+        a_l, b_l = [], []
+        for dx in (0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    if (dx, dy, dz) <= (0, 0, 0):
+                        continue
+                    nk = sk + (dx * dims[1] + dy) * dims[2] + dz
+                    pos = np.minimum(np.searchsorted(sk, nk), sk.size - 1)
+                    hit = sk[pos] == nk
+                    a_l.append(np.flatnonzero(hit))
+                    b_l.append(pos[hit])
+        a_, b_ = np.concatenate(a_l), np.concatenate(b_l)
+        g = coo_matrix((np.ones(a_.size), (a_, b_)), shape=(sk.size, sk.size))
+        _, lab = connected_components(g, directed=False)
+        grown = np.isin(lab, np.unique(lab[touch]))
+        new_xy = np.unique(xy_key[sl[grown]])
+        if new_xy.size > C.TOWER_AREA_JUMP * max(prev_xy.size, 4) and new_xy.size * vox * vox > C.TOWER_AREA_JUMP_MIN_M2:
+            # area explosion: keep only voxels straight under the slice above (+- 1 voxel)
+            near = np.zeros(sl.size, bool)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    near |= np.isin(xy_key[sl] + dx * dims[1] + dy, prev_xy)
+            grown = near
+            new_xy = np.unique(xy_key[sl[grown]])
+        acc[sl[grown]] = True
+        if new_xy.size:
+            prev_xy = new_xy
+    return acc[inv]
+
+
 def detect_towers(ctx: PipelineContext) -> None:
-    """Towers (class 15): tall compact non-plant structures with fitted wires ending at them."""
+    """Towers / gantries (class 15). Seeds are non-green undecided structures high above ground (where
+    yard equipment, fences and brush have dropped away), sized with an oriented box (pylon or gantry
+    shape), confirmed by the wires (ends at it, or wires passing over it that it reaches up to), then grown
+    downward in 3D with an area-explosion stop."""
     ctx.reports["towers"] = {"towers": 0, "points": 0}
     spans = getattr(ctx, "wire_spans", None)
     if not C.TOWER_ENABLED or not spans:
@@ -286,97 +402,80 @@ def detect_towers(ctx: PipelineContext) -> None:
     lab = ctx.labels
     hag = np.nan_to_num(ctx.hag, nan=0.0)
     cell = ctx.cell
-    raised = (~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.TOWER_CELL_MIN_HAG)
+    und = (~ctx.is_ground) & (lab == C.CLS_UNDECIDED)
+    green = np.zeros(ctx.n, bool)
     if ctx.rgb is not None:
         from sptin_v4.vegetation.veg_engine import is_green
-        raised &= ~is_green(ctx)
-    occ = (np.bincount(cell[raised], minlength=H * W) > 0).reshape(H, W)
+        green = is_green(ctx)
+    seed_pts = und & ~green & (hag >= C.TOWER_SEED_HAG)
+    occ = (np.bincount(cell[seed_pts], minlength=H * W) > 0).reshape(H, W)
     occ = ndimage.binary_closing(occ, structure=np.ones((3, 3), bool))
     comp, k = ndimage.label(occ, structure=np.ones((3, 3), bool))
     if not k:
         return
-    top = np.zeros(k + 1)
+    ends = _wire_ends(spans)
     pc = comp.ravel()[cell]
-    sel = raised & (pc > 0)
-    np.maximum.at(top, pc[sel], hag[sel])
-    sl = ndimage.find_objects(comp)
-    # wire ends (after walking), world coordinates
-    ends = []
-    for sp in spans:
-        lo = sp["smin"] - sp.get("walk", (0, 0))[0]
-        hi = sp["smax"] + sp.get("walk", (0, 0))[1]
-        for t in (lo, hi):
-            xy = sp["o"][:2] + sp["c"] + sp["u"] * t
-            z = sp["o"][2] + sp["poly"][0] * t * t + sp["poly"][1] * t + sp["poly"][2]
-            ends.append((xy[0], xy[1], z))
-    ends = np.asarray(ends)
-    ex = np.floor((ends[:, 0] - g.x0) / g.res).astype(int)
-    ey = np.floor((ends[:, 1] - g.y0) / g.res).astype(int)
-    reach = max(1, int(round(C.TOWER_ATTACH_M / g.res)))
-    # absolute top height of every structure (ground + HAG of its highest point)
-    zabs = np.full(k + 1, -np.inf)
-    np.maximum.at(zabs, pc[sel], ctx.xyz[sel, 2])
-    keep = np.zeros(k + 1, bool)
-    n_end = n_through = 0
+    sel = seed_pts & (pc > 0)
+    order = np.argsort(pc[sel], kind="stable")
+    sidx = np.flatnonzero(sel)[order]
+    bnd = np.flatnonzero(np.r_[True, np.diff(pc[sidx]) != 0, True])
+    tower = np.zeros(ctx.n, bool)
     diag = []
-    for i in range(1, k + 1):
-        s = sl[i - 1]
-        hy, hx = (s[0].stop - s[0].start) * g.res, (s[1].stop - s[1].start) * g.res
-        if top[i] < C.TOWER_MIN_H:
+    n_t = 0
+    for bi in range(bnd.size - 1):
+        pts = sidx[bnd[bi]:bnd[bi + 1]]
+        i = int(pc[pts[0]])
+        if pts.size < C.TOWER_SEED_MIN_PTS:
             continue
-        cx0 = g.x0 + (s[1].start + s[1].stop) / 2 * g.res
-        cy0 = g.y0 + (s[0].start + s[0].stop) / 2 * g.res
-        dend = float(np.min(np.hypot(ends[:, 0] - cx0, ends[:, 1] - cy0)))
-        rec = {"x": round(cx0, 1), "y": round(cy0, 1), "top_m": round(float(top[i]), 1),
-               "size_m": round(max(hy, hx), 1), "nearest_wire_end_m": round(dend, 1)}
-        if max(hy, hx) > C.TOWER_MAX_SIZE_M:
-            rec["decision"] = "too big (merged with surroundings?)"
+        hmax = float(np.percentile(hag[pts], 98))
+        if hmax < C.TOWER_GANTRY_MIN_H:
+            continue
+        cy_, cx_ = np.nonzero(comp == i)
+        wxy = np.c_[g.x0 + (cx_ + 0.5) * g.res, g.y0 + (cy_ + 0.5) * g.res]
+        lmaj, lmin = _obb(wxy)
+        lmaj += g.res
+        lmin += g.res
+        pylon = hmax >= C.TOWER_MIN_H and lmaj <= C.TOWER_PYLON_MAX_MAJOR_M and lmin <= C.TOWER_PYLON_MAX_MINOR_M
+        gantry = lmaj <= C.TOWER_GANTRY_MAX_MAJOR_M and lmin <= C.TOWER_GANTRY_MAX_MINOR_M
+        rec = {"x": round(float(wxy[:, 0].mean()), 1), "y": round(float(wxy[:, 1].mean()), 1),
+               "top_m": round(hmax, 1), "obb_m": (round(lmaj, 1), round(lmin, 1))}
+        if not (pylon or gantry):
+            rec["decision"] = "rejected: shape (too wide in both directions)"
             diag.append(rec)
             continue
-        near = ((ey >= s[0].start - reach) & (ey < s[0].stop + reach) & (ex >= s[1].start - reach)
-                & (ex < s[1].stop + reach))
-        if near.sum() >= C.TOWER_MIN_WIRE_ENDS:
-            keep[i] = True
-            n_end += 1
-            rec["decision"] = f"tower: {int(near.sum())} wire ends"
+        # judge the seed on ALL its high points, leaves included: a tree touching a line is mostly green
+        # (or vegetation for SPT); steel is not
+        cells_i = np.flatnonzero(comp.ravel() == i)
+        allhi = (~ctx.is_ground) & (hag >= C.TOWER_SEED_HAG) & np.isin(cell, cells_i)
+        gsh = float(green[allhi].mean()) if allhi.any() else 0.0
+        pv = ctx.probs.get("dales_veg") if ctx.probs else None
+        vsh = float(np.nanmean(np.asarray(pv, np.float32)[allhi])) if (pv is not None and allhi.any()) else 0.0
+        rec["green"], rec["spt_veg"] = round(gsh, 2), round(vsh, 2)
+        if gsh > C.TOWER_MAX_GREEN or vsh > C.TOWER_MAX_SPT_VEG:
+            rec["decision"] = "rejected: plant (green / SPT vegetation)"
             diag.append(rec)
             continue
-        # suspension towers: wires do not end there, they pass through the top. Count fitted wires
-        # passing over the footprint that the structure reaches up to (a tree under a line stays below)
-        cy_, cx_ = np.nonzero(comp[s] == i)
-        wx = g.x0 + (cx_ + s[1].start + 0.5) * g.res
-        wy = g.y0 + (cy_ + s[0].start + 0.5) * g.res
-        through = 0
-        for sp in spans:
-            o_ = sp["o"]
-            dxy = np.c_[wx - o_[0], wy - o_[1]] - sp["c"]
-            t = dxy @ sp["u"]
-            lat = np.abs(dxy @ np.array([-sp["u"][1], sp["u"][0]]))
-            lo = sp["smin"] - sp.get("walk", (0, 0))[0] - C.TOWER_ATTACH_M
-            hi = sp["smax"] + sp.get("walk", (0, 0))[1] + C.TOWER_ATTACH_M
-            on = (lat <= C.TOWER_ATTACH_M) & (t >= lo) & (t <= hi)
-            if not on.any():
-                continue
-            tt = t[on]
-            zw = o_[2] + sp["poly"][0] * tt * tt + sp["poly"][1] * tt + sp["poly"][2]
-            if zabs[i] >= float(zw.min()) - C.TOWER_REACH_BELOW_WIRE_M:
-                through += 1
-        if through >= C.TOWER_MIN_WIRES_THROUGH:
-            keep[i] = True
-            n_through += 1
-            rec["decision"] = f"tower: {through} wires through"
-        else:
-            rec["decision"] = f"rejected: {int(near.sum())} wire ends, {through} wires through"
+        n_end, through = _wire_gate(spans, ends, wxy, float(ctx.xyz[pts, 2].max()))
+        if n_end < C.TOWER_MIN_WIRE_ENDS and through < C.TOWER_MIN_WIRES_THROUGH:
+            rec["decision"] = f"rejected: {n_end} wire ends, {through} wires through"
+            diag.append(rec)
+            continue
+        # grow downward from the seed inside the oriented footprint (+ margin)
+        x0, y0 = wxy.min(0) - C.TOWER_GROW_MARGIN_M
+        x1, y1 = wxy.max(0) + C.TOWER_GROW_MARGIN_M
+        box = und & (ctx.xyz[:, 0] >= x0) & (ctx.xyz[:, 0] <= x1) & (ctx.xyz[:, 1] >= y0) & (ctx.xyz[:, 1] <= y1) \
+            & (hag >= C.TOWER_POINT_MIN_HAG) & ~tower
+        bidx = np.flatnonzero(box)
+        is_seed = np.isin(bidx, pts)
+        grown = _grow_down(ctx.xyz[bidx], hag[bidx], is_seed, C.TOWER_VOXEL_M)
+        tower[bidx[grown]] = True
+        n_t += 1
+        rec["decision"] = f"tower ({'pylon' if pylon else 'gantry'}): {n_end} wire ends, {through} through, {int(grown.sum())} points"
         diag.append(rec)
-    diag.sort(key=lambda r: -r["top_m"] * (r["size_m"] > 2))
+    diag.sort(key=lambda r: -r["top_m"])
     ctx.reports["tower_candidates"] = diag[:25]
-    if not keep.any():
-        return
-    foot = ndimage.binary_dilation(keep[comp], iterations=1)
-    pts = foot.ravel()[cell] & (~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.TOWER_POINT_MIN_HAG)
-    lab[pts] = C.CLS_TOWER
-    ctx.reports["towers"] = {"towers": int(keep.sum()), "points": int(pts.sum()), "by_wire_ends": n_end,
-                             "by_wires_through": n_through}
+    lab[tower] = C.CLS_TOWER
+    ctx.reports["towers"] = {"towers": n_t, "points": int(tower.sum())}
     logger.info("Towers: %s", ctx.reports["towers"])
 
 
