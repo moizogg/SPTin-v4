@@ -10,7 +10,7 @@ The v4 worker follows the same pattern as the existing DALES worker: the viewer 
 | Worker | `ThirdParty/ClassifierV4/Worker/` — the `sptin_v4/`, `src/` and `tools/` folders. It can be updated separately from the runtime. |
 | Lock | `ThirdParty/ClassifierV4/lock.txt` — `pip freeze` output written by the build. |
 
-To build it, run `tools\build_windows_runtime.ps1 -Out <folder>` from the repository root. The build needs internet access once.
+To build it, run `python tools\setup_windows_runtimes.py --out <folder> --spt cpu|cuda|both|none [--prepare <Tools\PrepareDALESCpu.py>]` on Windows (any Python 3.8+, standard library only). The build needs internet access once. It also builds SPT runtimes with the same versions as the DALES runtime: torch 2.8.0 +cpu/+cu128 and the same PyG/SPT wheels.
 
 ## Call
 
