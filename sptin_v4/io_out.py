@@ -23,7 +23,17 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
     las = laspy.read(in_path)
     if len(las.points) != cls.shape[0]:
         raise ValueError(f"point count mismatch: file {len(las.points)} vs classes {cls.shape[0]}")
-    las.classification = cls.astype(np.uint8)
+    cls = cls.astype(np.uint8)
+    if las.point_format.id < 6 and (cls > 31).any():
+        # point formats 0-5 store the class in 5 bits (0-31): classes above 31 take their fallback code
+        out = cls.copy()
+        for big, small in C.LEGACY_CLASS_MAP.items():
+            out[cls == big] = small
+        out[out > 31] = C.CLS_UNCLASSIFIED
+        logger.info("Point format %d holds classes 0-31 only: %s", las.point_format.id,
+                    {int(k): int(v) for k, v in C.LEGACY_CLASS_MAP.items()})
+        cls = out
+    las.classification = cls
     tmp = out_path + ".tmp" + os.path.splitext(out_path)[1]
     try:
         las.write(tmp)

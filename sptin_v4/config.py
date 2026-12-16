@@ -33,6 +33,7 @@ CLS_WIRE = 14                # ASPRS wire - conductor
 CLS_TOWER = 15               # ASPRS transmission tower
 CLS_POLE = 64                # no ASPRS code for poles; user-definable
 ALLOWED_OUTPUT_CLASSES = (1, 2, 3, 4, 5, 6, 14, 15, 20, 64)
+LEGACY_CLASS_MAP = {64: 1}   # point formats 0-5 hold classes 0-31 only: what classes above 31 become there
 VEG_LOW_MAX_HAG = 0.5
 VEG_MED_MAX_HAG = 2.0
 NOISE_LOW_HAG = -0.5         # non-ground points below this HAG become class 1
