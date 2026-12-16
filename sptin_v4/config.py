@@ -372,7 +372,8 @@ EXPERT_CACHE_DIRS = (os.path.join(CACHE_ROOT, "experts"),) + (() if SPTIN_HOME e
     "/content/work_cache",
     "/content",
 ))
-DALES_PROBS_PATH = None          # explicit path overrides the search, e.g. "/content/drive/MyDrive/x_dales_probs_f16.npy"
+DALES_PROBS_PATH = "/nonexistent/no_spt.npy" if os.environ.get("SPTIN_NO_SPT") == "1" else None   # SPTIN_NO_SPT=1: run without SPT
+_DALES_DOC = None          # explicit path overrides the search, e.g. "/content/drive/MyDrive/x_dales_probs_f16.npy"
 FLAIR_PROBS_PATH = None
 DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fence": 5, "pole": 6, "building": 7}
 
