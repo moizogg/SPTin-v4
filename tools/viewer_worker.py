@@ -15,6 +15,7 @@ job.json keys
                  missing or unreadable -> the SPT voter abstains and the run goes on
     sensor       optional: "auto" (default), "airborne_lidar" or "uav_photogrammetry"
     classMap     optional: {"20": 66, "64": 67} style overrides (v4 code -> viewer code)
+    allowOnlineMaps  optional, default false: the classifier never goes online unless this is true
 
 Output rows are always in staged order. Progress is printed as "<stage> NN%" lines (flushed).
 Scratch files go into the output's folder; the result is written to a temporary name and renamed when
@@ -144,6 +145,9 @@ def main(argv=None) -> int:
         C.DALES_PROBS_PATH = spt if spt else os.path.join(job_dir, "__no_spt__.f16")
         C.FLAIR_PROBS_PATH = os.path.join(job_dir, "__no_flair__.npy")
         C.SAM3_ENABLED = False
+        # fully offline by default: the public building-outline voter (internet download) is off unless
+        # the job explicitly allows it
+        C.MAP_ENABLED = bool(job.get("allowOnlineMaps", False))
 
         import sptin_v4.run_v4 as R
         from sptin_v4.ground_v4 import run_ground

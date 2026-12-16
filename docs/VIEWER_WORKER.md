@@ -29,6 +29,7 @@ Runtime-v1\python.exe -s Worker\tools\viewer_worker.py --job <jobdir>\job.json
 | `sptProbs` | no | Raw little-endian float16 array [N, 8] in staged order. Columns: ground, vegetation, car, truck, wire, fence, pole, building. If the file is missing or the wrong size, the SPT voter abstains and the run continues. |
 | `sensor` | no | `auto` (default), `airborne_lidar` or `uav_photogrammetry`. Use it when the viewer knows the source, because staged input carries no return numbers. |
 | `classMap` | no | Overrides for v4 code → viewer code. The default is `{"20": 66, "64": 67}`. |
+| `allowOnlineMaps` | no | Default `false`. When false, the worker is fully offline and the public building-outline voter abstains. |
 
 ## Result
 
