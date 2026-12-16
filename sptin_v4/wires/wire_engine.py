@@ -27,21 +27,38 @@ logger = logging.getLogger("sptin_v4")
 
 
 def _free_hanging(ctx: PipelineContext, cand: np.ndarray) -> np.ndarray:
-    """Candidates with nothing (except other candidates) below them in their fine top-view cell."""
-    r = C.WIRE_CELL_M
-    xy = ctx.xyz[:, :2]
-    ij = np.floor((xy - xy.min(0)) / r).astype(np.int64)
-    key = ij[:, 0] * (int(ij[:, 1].max()) + 1) + ij[:, 1]
-    _, inv = np.unique(key, return_inverse=True)
-    nk = int(inv.max()) + 1
-    hag = ctx.hag
-    raised = (~ctx.is_ground) & (hag >= C.WIRE_BELOW_MIN_HAG)
-    low_all = np.full(nk, np.inf)
-    np.minimum.at(low_all, inv[raised], hag[raised])
-    low_c = np.full(nk, np.inf)
-    np.minimum.at(low_c, inv[cand], hag[cand])
-    free_cell = low_all >= low_c - C.WIRE_CLEAR_M
-    return cand & free_cell[inv]
+    """Candidates that hang in open air: per fine top-view cell, occupied 0.5 m height bins (all non-ground
+    points) are merged into vertical runs; a candidate passes when its run is thin, has an empty air gap
+    below it, and either open sky or another clear gap above it (stacked conductors). Inside a tree crown
+    leaves continue above and below; a wire over a forest still has air under it."""
+    r, zb = C.WIRE_CELL_M, C.WIRE_ZBIN_M
+    sel = np.flatnonzero((~ctx.is_ground) & (np.nan_to_num(ctx.hag, nan=0.0) >= C.WIRE_BELOW_MIN_HAG))
+    if sel.size == 0:
+        return cand & False
+    xyz = ctx.xyz[sel]
+    ij = np.floor((xyz[:, :2] - xyz[:, :2].min(0)) / r).astype(np.int64)
+    col = ij[:, 0] * (int(ij[:, 1].max()) + 1) + ij[:, 1]
+    iz = np.floor((xyz[:, 2] - xyz[:, 2].min()) / zb).astype(np.int64)
+    key = col * (int(iz.max()) + 2) + iz
+    ub, inv = np.unique(key, return_inverse=True)          # occupied bins, sorted by column then height
+    bcol = ub // (int(iz.max()) + 2)
+    biz = ub % (int(iz.max()) + 2)
+    # vertical runs of consecutive occupied bins within a column
+    new_run = np.r_[True, (bcol[1:] != bcol[:-1]) | (biz[1:] != biz[:-1] + 1)]
+    run = np.cumsum(new_run) - 1
+    r_start = np.flatnonzero(new_run)
+    r_end = np.r_[r_start[1:], ub.size] - 1
+    r_col = bcol[r_start]
+    r_lo, r_hi = biz[r_start], biz[r_end]
+    same_below = np.r_[False, r_col[1:] == r_col[:-1]]
+    same_above = np.r_[r_col[:-1] == r_col[1:], False]
+    gap_below = np.where(same_below, (r_lo - np.r_[0, r_hi[:-1]] - 1) * zb, np.inf)
+    gap_above = np.where(same_above, (np.r_[r_lo[1:], 0] - r_hi - 1) * zb, np.inf)
+    thick = (r_hi - r_lo + 1) * zb
+    ok_run = (thick <= C.WIRE_MAX_RUN_M) & (gap_below >= C.WIRE_GAP_BELOW_M) & (gap_above >= C.WIRE_GAP_ABOVE_M)
+    ok_pt = np.zeros(ctx.n, bool)
+    ok_pt[sel] = ok_run[run[inv]]
+    return cand & ok_pt
 
 
 class _CellIndex:
