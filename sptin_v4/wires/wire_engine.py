@@ -440,6 +440,11 @@ def detect_towers(ctx: PipelineContext) -> None:
     free = np.zeros(ctx.n, bool)
     if spans:
         free = _free_hanging(ctx, und & (hag >= C.WIRE_RECRUIT_MIN_HAG))
+        # stacked conductors close above each other can fail the open-air test; a point that is neither
+        # green nor vegetation for SPT may still join
+        pv_ = ctx.probs.get("dales_veg") if ctx.probs else None
+        if pv_ is not None:
+            free |= (np.asarray(pv_, np.float32) < 0.5) & ~green
     for sp in spans:
         o_ = sp["o"]
         cand = idxw.corridor(o_, sp, tol + 0.5, e, e)
@@ -548,9 +553,23 @@ def detect_towers(ctx: PipelineContext) -> None:
             rec["decision"] = f"rejected: hanging (lowest point {base:.1f} m above ground), {int(hang.size)} points -> wire"
             diag.append(rec)
             continue
+        if pylon:
+            # a pylon / pole reaches out from its stem only as far as its arms: points farther out in plan
+            # (wires running away from it) are not tower
+            low_ = gidx[hag[gidx] < 0.5 * hmax]
+            if low_.size >= 3:
+                cxy = np.median(ctx.xyz[low_, :2], axis=0)
+                r_stem = float(np.percentile(np.linalg.norm(ctx.xyz[low_, :2] - cxy, axis=1), 90))
+                reach = r_stem + max(C.TOWER_MIN_REACH_M, C.TOWER_REACH_FRAC * hmax)
+                far = np.linalg.norm(ctx.xyz[gidx, :2] - cxy, axis=1) > reach
+                if far.any():
+                    lab[gidx[far]] = C.CLS_WIRE
+                    und[gidx[far]] = False
+                    n_hang += int(far.sum())
+                    gidx = gidx[~far]
         tower[gidx] = True
         n_t += 1
-        rec["decision"] = f"tower ({'pylon' if pylon else 'gantry'}): {n_end} wire ends, {through} through, {int(grown.sum())} points"
+        rec["decision"] = f"tower ({'pylon' if pylon else 'gantry'}): {n_end} wire ends, {through} through, {int(gidx.size)} points"
         diag.append(rec)
     ctx.reports["hanging_wire_points"] = n_hang
     diag.sort(key=lambda r: -r["top_m"])
