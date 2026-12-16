@@ -44,6 +44,30 @@ def _free_hanging(ctx: PipelineContext, cand: np.ndarray) -> np.ndarray:
     return cand & free_cell[inv]
 
 
+def _link_by_voxels(P: np.ndarray, size: float) -> np.ndarray:
+    """Group points whose cubes of side ``size`` touch (26 neighbours). Much cheaper than linking point
+    pairs inside dense crowns; groups are the same for thin line-like sets."""
+    v = np.floor((P - P.min(0)) / size).astype(np.int64) + 1
+    dims = v.max(0) + 2
+    key = (v[:, 0] * dims[1] + v[:, 1]) * dims[2] + v[:, 2]
+    uk, inv = np.unique(key, return_inverse=True)
+    a_l, b_l = [], []
+    for dx in (0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                if (dx, dy, dz) <= (0, 0, 0):
+                    continue          # half of the 26 offsets, each pair once
+                nk = uk + (dx * dims[1] + dy) * dims[2] + dz
+                pos = np.minimum(np.searchsorted(uk, nk), uk.size - 1)
+                hit = uk[pos] == nk
+                a_l.append(np.flatnonzero(hit))
+                b_l.append(pos[hit])
+    a_, b_ = np.concatenate(a_l), np.concatenate(b_l)
+    g = coo_matrix((np.ones(a_.size), (a_, b_)), shape=(uk.size, uk.size))
+    _, vcomp = connected_components(g, directed=False)
+    return vcomp[inv]
+
+
 def _ransac_spans(P: np.ndarray, H: np.ndarray, rng: np.random.Generator) -> list[dict]:
     """Sequential RANSAC on one group of points P (M,3), local coordinates. Returns kept spans."""
     spans: list[dict] = []
@@ -145,10 +169,7 @@ def detect_wires(ctx: PipelineContext) -> None:
     idx = idx[np.sort(first)]
     o = ctx.xyz[idx].mean(0)
     P = ctx.xyz[idx] - o
-    tree = cKDTree(P)
-    pairs = tree.query_pairs(C.WIRE_LINK_M, output_type="ndarray")
-    g = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(idx.size, idx.size))
-    ncomp, comp = connected_components(g, directed=False)
+    comp = _link_by_voxels(P, C.WIRE_LINK_M)
     rng = np.random.default_rng(0)
     spans: list[dict] = []
     # members of every group from one sort (scanning all candidates once per group was quadratic)
