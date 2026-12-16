@@ -151,8 +151,11 @@ def detect_wires(ctx: PipelineContext) -> None:
     ncomp, comp = connected_components(g, directed=False)
     rng = np.random.default_rng(0)
     spans: list[dict] = []
-    for k in range(ncomp):
-        m = np.flatnonzero(comp == k)
+    # members of every group from one sort (scanning all candidates once per group was quadratic)
+    order = np.argsort(comp, kind="stable")
+    bounds = np.flatnonzero(np.r_[True, np.diff(comp[order]) != 0, True])
+    for gi in range(bounds.size - 1):
+        m = order[bounds[gi]:bounds[gi + 1]]
         if m.size < C.WIRE_MIN_PTS:
             continue
         ext = np.ptp(P[m, :2], axis=0).max()
