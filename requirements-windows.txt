@@ -1,0 +1,8 @@
+# Classifier v4 worker runtime (Windows x64, CPython 3.11.9 embeddable). No torch / CUDA needed.
+numpy==1.26.4
+scipy==1.15.3
+pandas==2.3.3
+scikit-image==0.25.2
+matplotlib==3.9.4
+PyYAML==6.0.2
+laspy==2.7.0

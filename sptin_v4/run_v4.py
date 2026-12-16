@@ -29,6 +29,9 @@ from sptin_v4.context import PipelineContext  # noqa: E402
 logger = logging.getLogger("sptin_v4")
 
 
+PROGRESS_HOOK = None   # optional callable(stage_name, "start"|"end"); set by tools/viewer_worker.py
+
+
 class _Timer:
     def __init__(self, ctx: PipelineContext, name: str):
         self.ctx, self.name = ctx, name
@@ -36,10 +39,14 @@ class _Timer:
     def __enter__(self):
         self.t = time.time()
         logger.info("[%s] ...", self.name)
+        if PROGRESS_HOOK is not None:
+            PROGRESS_HOOK(self.name, "start")
 
     def __exit__(self, *exc):
         self.ctx.timings[self.name] = round(time.time() - self.t, 1)
         logger.info("[%s] %.1f s", self.name, self.ctx.timings[self.name])
+        if PROGRESS_HOOK is not None and exc[0] is None:
+            PROGRESS_HOOK(self.name, "end")
 
 
 def _safe(ctx: PipelineContext, name: str, fn) -> bool:

@@ -58,6 +58,8 @@ AERIAL_CHECK = {"max_density": 1500.0, "layer_gap_m": 1.5, "layer_min_density": 
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
 GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
                                   # gets wrong is lost -> big flat roofs in dense towns became ground)
+PDAL_EXE = os.environ.get("SPTIN_PDAL_EXE", "")   # set -> ground via the PDAL command line (Windows viewer)
+SCRATCH_DIR = os.environ.get("SPTIN_SCRATCH", "")  # temporary files (viewer job folder)
 GROUND_CACHE_DIR = os.path.join(CACHE_ROOT, "ground")   # "" disables caching
 SMRF_WINDOW_M = 60.0              # must exceed the widest building/roof block (PDAL guidance)
 # SMRF only removes an object if it rises more than slope x window above its surroundings, so with the

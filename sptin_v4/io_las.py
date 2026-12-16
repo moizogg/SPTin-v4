@@ -260,3 +260,59 @@ def read_las(path: str) -> PipelineContext:
 
     enforce_aerial(ctx)
     return ctx
+
+
+def ctx_from_arrays(
+    xyz: np.ndarray,
+    stem: str,
+    out_dir: str,
+    intensity: np.ndarray | None = None,
+    rgb: np.ndarray | None = None,
+    return_number: np.ndarray | None = None,
+    number_of_returns: np.ndarray | None = None,
+    sensor: str = "auto",
+) -> PipelineContext:
+    """Build a PipelineContext from point arrays already in memory (the Windows viewer worker), in the
+    given row order. ``xyz`` in metres; ``rgb`` uint8 0-255; ``sensor`` "auto", "airborne_lidar" or
+    "uav_photogrammetry" (auto = V3.3 profiler on the arrays)."""
+    from types import SimpleNamespace
+
+    xyz = np.ascontiguousarray(xyz, dtype=np.float64)
+    n = int(xyz.shape[0])
+    if n == 0:
+        raise ValueError("Input point cloud is empty")
+    if sensor in C.MODALITIES:
+        modality, raw = sensor, {"manual_override": sensor}
+    else:
+        profile_las_data, LASHeaderInfo = _import_v33_modality()
+        mins = tuple(float(v) for v in xyz.min(axis=0))
+        maxs = tuple(float(v) for v in xyz.max(axis=0))
+        hdr = LASHeaderInfo(version_major=1, version_minor=2, point_format_id=2 if rgb is not None else 0,
+                            point_record_length=26 if rgb is not None else 20, point_count=n,
+                            scales=(0.001, 0.001, 0.001), offsets=mins, mins=mins, maxs=maxs,
+                            has_rgb=rgb is not None, backend="arrays")
+        adapter = SimpleNamespace(
+            header=hdr, X=np.empty(n, np.int8), xyz=xyz,
+            return_number=return_number, number_of_returns=number_of_returns,
+            red=None if rgb is None else rgb[:, 0], green=None if rgb is None else rgb[:, 1],
+            blue=None if rgb is None else rgb[:, 2], nir=None, intensity=intensity,
+            scan_angle=None, scan_angle_rank=None)
+        prof = profile_las_data(adapter)
+        raw = prof.to_dict()
+        if prof.modality in C.MODALITIES:
+            modality = prof.modality
+        else:
+            modality = "airborne_lidar" if (prof.multi_return_available or prof.intensity_available) \
+                else "uav_photogrammetry"
+    os.makedirs(out_dir, exist_ok=True)
+    ctx = PipelineContext(
+        in_path="", stem=stem, out_dir=out_dir, n=n, xyz=xyz, offset=xyz.min(axis=0).astype(np.float64),
+        orig_class=np.zeros(n, np.uint8), crs=None, modality=modality, rgb=rgb, nir=None,
+        intensity=intensity, return_number=return_number, number_of_returns=number_of_returns,
+        labels=np.zeros(n, np.uint8),
+        reports={"modality_raw": raw, "xy_unit_factor": 1.0, "z_unit_factor": 1.0})
+    logger.info("Loaded %s from arrays: n=%d modality=%s rgb=%s", stem, n, modality, rgb is not None)
+    from sptin_v4.data_check import enforce_aerial
+
+    enforce_aerial(ctx)
+    return ctx

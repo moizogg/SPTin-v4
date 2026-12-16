@@ -188,12 +188,15 @@ def run_ground(ctx: PipelineContext) -> None:
             smrf_scalar=float(C.SMRF_SCALAR),
             allow_fallback=True,
         )
-        gf_res = _cached_ground_filtering(ctx, gf_cfg, use_multi_return, lambda: run_ground_filtering(
-            ctx.xyz,
-            return_number=ctx.return_number if use_multi_return else None,
-            num_returns=ctx.number_of_returns if use_multi_return else None,
-            config=gf_cfg,
-        ))
+        if C.PDAL_EXE:
+            gf_res = _pdal_cli_ground(ctx, gf_cfg, use_multi_return)
+        else:
+            gf_res = _cached_ground_filtering(ctx, gf_cfg, use_multi_return, lambda: run_ground_filtering(
+                ctx.xyz,
+                return_number=ctx.return_number if use_multi_return else None,
+                num_returns=ctx.number_of_returns if use_multi_return else None,
+                config=gf_cfg,
+            ))
 
         backend_used = str(gf_res.backend_used)
         ctx.reports["ground_backend"] = backend_used
@@ -279,3 +282,83 @@ def run_ground(ctx: PipelineContext) -> None:
 
     ctx.hag = hag
     ctx.reports["ground_fraction"] = float(is_ground.mean())
+
+
+def _pdal_cli_ground(ctx, gf_cfg, use_multi_return):
+    """SMRF (and CSF when GROUND_METHOD needs it) through the PDAL command line (``pdal.exe pipeline``),
+    for the Windows viewer, which ships PDAL as an executable and not as Python bindings.
+
+    Points are written to a scratch LAS with a ``rowid`` extra dimension; the result is mapped back by that
+    id, so the order PDAL writes in does not matter. Every row must come back exactly once."""
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    import laspy
+
+    scratch = C.SCRATCH_DIR or ctx.out_dir
+    os.makedirs(scratch, exist_ok=True)
+    n = int(ctx.n)
+    if n >= 2**32:
+        raise RuntimeError("too many points for a uint32 row id")
+    hdr = laspy.LasHeader(point_format=6 if use_multi_return else 0, version="1.4" if use_multi_return else "1.2")
+    hdr.offsets = ctx.xyz.min(0)
+    hdr.scales = np.array([0.001, 0.001, 0.001])
+    hdr.add_extra_dim(laspy.ExtraBytesParams(name="rowid", type=np.uint32))
+    src = os.path.join(scratch, "ground_in.las")
+    las = laspy.LasData(hdr)
+    las.x, las.y, las.z = ctx.xyz[:, 0], ctx.xyz[:, 1], ctx.xyz[:, 2]
+    las.rowid = np.arange(n, dtype=np.uint32)
+    las.classification = np.ones(n, np.uint8)
+    if use_multi_return:
+        las.return_number = np.clip(ctx.return_number, 1, 15).astype(np.uint8)
+        las.number_of_returns = np.clip(ctx.number_of_returns, 1, 15).astype(np.uint8)
+    las.write(src)
+    del las
+
+    def run(stage: dict, tag: str) -> np.ndarray:
+        out = os.path.join(scratch, f"ground_{tag}.las")
+        pipe = {"pipeline": [{"type": "readers.las", "filename": src},
+                             {"type": "filters.assign", "value": "Classification = 1"},
+                             stage,
+                             {"type": "writers.las", "filename": out, "extra_dims": "rowid=uint32",
+                              "minor_version": 4 if use_multi_return else 2,
+                              "dataformat_id": 6 if use_multi_return else 0}]}
+        pj = os.path.join(scratch, f"ground_{tag}.json")
+        with open(pj, "w") as fh:
+            json.dump(pipe, fh)
+        r = subprocess.run([C.PDAL_EXE, "pipeline", pj, "--nostream"], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"pdal {tag} failed ({r.returncode}): {r.stderr.strip()[-800:]}")
+        res = laspy.read(out)
+        rid = np.asarray(res.rowid, dtype=np.int64)
+        if rid.size != n or np.bincount(rid, minlength=n).max(initial=0) != 1 or rid.max() >= n:
+            raise RuntimeError(f"pdal {tag}: rows did not come back one-to-one ({rid.size} of {n})")
+        mask = np.zeros(n, bool)
+        mask[rid] = np.asarray(res.classification) == 2
+        for f in (out, pj):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return mask
+
+    smrf = {"type": "filters.smrf", "slope": float(gf_cfg.smrf_slope), "window": float(gf_cfg.smrf_window),
+            "threshold": float(gf_cfg.smrf_threshold), "scalar": float(gf_cfg.smrf_scalar),
+            "cell": float(gf_cfg.smrf_cell)}
+    if use_multi_return:
+        smrf["returns"] = gf_cfg.smrf_returns
+    smrf_mask = run(smrf, "smrf")
+    csf_mask = np.zeros(n, bool)
+    if C.GROUND_METHOD != "smrf":
+        csf = {"type": "filters.csf", "resolution": float(gf_cfg.csf_resolution),
+               "rigidness": int(gf_cfg.csf_rigidness), "threshold": float(gf_cfg.csf_threshold),
+               "smooth": bool(gf_cfg.csf_smooth), "step": float(gf_cfg.csf_step)}
+        if use_multi_return:
+            csf["returns"] = gf_cfg.csf_returns
+        csf_mask = run(csf, "csf")
+    try:
+        os.remove(src)
+    except OSError:
+        pass
+    return SimpleNamespace(smrf_mask=smrf_mask, csf_mask=csf_mask, backend_used="pdal")

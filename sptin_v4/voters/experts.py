@@ -46,7 +46,14 @@ def find_expert_file(ctx: PipelineContext, kind: str, explicit: str | None) -> s
 
 
 def _load(ctx: PipelineContext, path: str, ncols: int) -> np.ndarray | None:
-    arr = np.load(path, mmap_mode="r")
+    if path.lower().endswith(".npy"):
+        arr = np.load(path, mmap_mode="r")
+    else:   # raw row-major little-endian float16 [N, ncols] (Windows viewer worker)
+        nbytes = os.path.getsize(path)
+        if nbytes != ctx.n * ncols * 2:
+            logger.warning("Raw expert file %s has %d bytes, expected %d: ignored", path, nbytes, ctx.n * ncols * 2)
+            return None
+        arr = np.memmap(path, dtype="<f2", mode="r", shape=(ctx.n, ncols))
     if arr.ndim != 2 or arr.shape[0] != ctx.n or arr.shape[1] < ncols:
         logger.warning("Expert file %s has shape %s, expected (%d, >=%d): ignored", path, arr.shape, ctx.n, ncols)
         return None
