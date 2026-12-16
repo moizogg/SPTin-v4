@@ -110,11 +110,14 @@ def _write_summary(ctx: PipelineContext, extra: dict) -> None:
             return [clean(x) for x in v]
         return v
     rep = {k: v for k, v in ctx.reports.items() if k != "modality_raw"}
-    try:
-        import resource
-        peak_gb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)   # Linux: kB
-    except Exception:  # noqa: BLE001
-        peak_gb = None
+    peak_gb = None
+    try:   # VmHWM = this process's own peak (ru_maxrss would include the parent that started it)
+        with open("/proc/self/status") as fh:
+            for line in fh:
+                if line.startswith("VmHWM"):
+                    peak_gb = round(int(line.split()[1]) / 1e6, 2)
+    except OSError:
+        pass
     summary = {"input": ctx.in_path, "points": ctx.n, "peak_rss_gb": peak_gb, "modality": ctx.modality, "grid_res_m": ctx.grid.res,
                "timings_s": ctx.timings, **clean(rep), **clean(extra)}
     with open(os.path.join(ctx.out_dir, "run_summary.json"), "w") as fh:
