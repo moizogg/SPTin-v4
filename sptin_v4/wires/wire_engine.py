@@ -424,6 +424,30 @@ def detect_towers(ctx: PipelineContext) -> None:
     if ctx.rgb is not None:
         from sptin_v4.vegetation.veg_engine import is_green
         green = is_green(ctx)
+    # wire points in the last metres before a structure: the fit stops a bit short of where the wire
+    # attaches; points that lie exactly on a wire's curve extended up to TOWER_WIRE_EXTEND_M past its ends
+    # are wire, not tower (only the structure itself is left for the tower)
+    idxw = _CellIndex(ctx, und & (hag >= C.WIRE_RECRUIT_MIN_HAG))
+    tol = C.WIRE_RECRUIT_M
+    n_ext = 0
+    for sp in spans:
+        o_ = sp["o"]
+        lo = sp["smin"] - sp.get("walk", (0, 0))[0]
+        hi = sp["smax"] + sp.get("walk", (0, 0))[1]
+        e = C.TOWER_WIRE_EXTEND_M
+        cand = idxw.corridor(o_, {**sp, "smin": lo, "smax": hi}, tol + 0.5, e, e)
+        if cand.size == 0:
+            continue
+        Pq = ctx.xyz[cand] - o_
+        t = (Pq[:, :2] - sp["c"]) @ sp["u"]
+        lat = np.abs((Pq[:, :2] - sp["c"]) @ np.array([-sp["u"][1], sp["u"][0]]))
+        dz = np.abs(sp["poly"][0] * t * t + sp["poly"][1] * t + sp["poly"][2] - Pq[:, 2])
+        ext = ((t < lo) | (t > hi)) & (t >= lo - e) & (t <= hi + e) & (lat <= tol) & (dz <= tol)
+        sel_ = cand[ext & (lab[cand] == C.CLS_UNDECIDED)]
+        lab[sel_] = C.CLS_WIRE
+        n_ext += int(sel_.size)
+    und = (~ctx.is_ground) & (lab == C.CLS_UNDECIDED)
+    ctx.reports["wire_end_points"] = n_ext
     seed_pts = und & ~green & (hag >= C.TOWER_SEED_HAG)
     occ = (np.bincount(cell[seed_pts], minlength=H * W) > 0).reshape(H, W)
     occ = ndimage.binary_closing(occ, structure=np.ones((3, 3), bool))
