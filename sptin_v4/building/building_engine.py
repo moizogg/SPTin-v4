@@ -39,6 +39,84 @@ def see_through_fraction(ctx: PipelineContext) -> float:
     return f
 
 
+
+def _rect_eff(cands: pd.DataFrame) -> np.ndarray:
+    """Outline regularity: right-angled walls, or a clean circle (domes, tanks, round huts score like a
+    rectangle). Circle when sigma_R / R < OUTLINE["circle_max_res"] and radius >= circle_min_r_m."""
+    r = cands["rectilin"].to_numpy(dtype=np.float64)
+    if "circ_res" not in cands:
+        return r
+    O = C.OUTLINE
+    cr = cands["circ_res"].to_numpy(dtype=np.float64)
+    rad = np.sqrt(cands["area_m2"].to_numpy(dtype=np.float64) / np.pi)
+    circle = np.isfinite(cr) & (cr < O["circle_max_res"]) & (rad >= O["circle_min_r_m"])
+    return np.where(circle, np.fmax(r, O["circle_rectilin"]), r)
+
+
+def context_votes(ctx: PipelineContext, cands: pd.DataFrame, scores: dict, total: np.ndarray) -> np.ndarray:
+    """Second pass, positive only: small or low candidates that line up with the confident buildings
+    around them, or lean flush against one, get a bonus (sheds, garages, single-storey annexes).
+
+    Only for non-strip, non-green, smooth candidates; never negative (an isolated barn at an odd angle
+    keeps its score)."""
+    O = C.OUTLINE
+    n = len(cands)
+    out = np.zeros(n, np.float32)
+    a = lambda col: cands[col].to_numpy(dtype=np.float64)  # noqa: E731
+    area, hgt = a("area_m2"), a("height_med")
+    conf = (total > O["confident_total"]) & (area >= O["confident_min_area"])
+    if conf.sum() < 1 or "outline_angle" not in cands:
+        ctx.reports["building_context"] = {"confident": int(conf.sum()), "aligned": 0, "shared_wall": 0}
+        return out
+    small = (area >= O["small_min_area"]) & (area <= O["small_max_area"])
+    low = (hgt >= O["low_min_h"]) & (hgt <= O["low_max_h"])
+    z = lambda k: np.nan_to_num(np.asarray(scores[k], np.float64)) if scores.get(k) is not None else np.zeros(n)  # noqa: E731
+    ok = (small | low) & ~conf & (z("ribbon") == 0) & (z("green") >= O["max_green_penalty"]) \
+        & ((z("pt_flat") if scores.get("pt_flat") is not None else z("roughness")) >= 0)
+    # 1) alignment with the confident buildings within radius (2 dominant directions, mod 90)
+    cx, cy, ang = a("cx"), a("cy"), a("outline_angle")
+    ci = np.flatnonzero(conf)
+    from scipy.spatial import cKDTree
+    tree = cKDTree(np.c_[cx[ci], cy[ci]])
+    aligned = np.zeros(n, bool)
+    for i in np.flatnonzero(ok & np.isfinite(ang)):
+        nb = tree.query_ball_point([cx[i], cy[i]], O["context_radius_m"])
+        if len(nb) < O["context_min_neighbours"]:
+            continue
+        na = ang[ci[nb]]
+        w = area[ci[nb]]
+        good = np.isfinite(na)
+        if not good.any():
+            continue
+        # dominant direction (length/area weighted circular mean on the 4-fold circle)
+        dom = (np.degrees(np.angle((w[good] * np.exp(4j * np.radians(na[good]))).sum())) / 4.0) % 90.0
+        d = abs((ang[i] - dom + 45.0) % 90.0 - 45.0)
+        aligned[i] = d <= O["align_tol_deg"]
+    # 2) shared wall: share of the candidate's outline touching a confident building's cells
+    lab = ctx.rasters["cand_label"]
+    ids = cands.index.to_numpy()
+    conf_mask = np.isin(lab, ids[ci])
+    from scipy import ndimage
+    near_conf = ndimage.binary_dilation(conf_mask, np.ones((3, 3), bool), iterations=max(1, int(round(O["wall_touch_m"] / ctx.grid.res))))
+    shared = np.zeros(n, bool)
+    sl = ndimage.find_objects(lab)
+    for i in np.flatnonzero(ok):
+        cid = int(ids[i])
+        if cid - 1 >= len(sl) or sl[cid - 1] is None:
+            continue
+        s_ = tuple(slice(max(x.start - 2, 0), x.stop + 2) for x in sl[cid - 1])
+        m = lab[s_] == cid
+        rim = m & ~ndimage.binary_erosion(m)
+        if rim.sum() == 0:
+            continue
+        shared[i] = (rim & near_conf[s_]).sum() / rim.sum() >= O["wall_min_share"]
+    out += np.where(aligned, O["align_bonus"], 0.0).astype(np.float32)
+    out += np.where(shared, O["wall_bonus"], 0.0).astype(np.float32)
+    out = np.minimum(out, O["context_max"]).astype(np.float32)
+    ctx.reports["building_context"] = {"confident": int(conf.sum()), "eligible": int(ok.sum()),
+                                       "aligned": int(aligned.sum()), "shared_wall": int(shared.sum())}
+    return out
+
 def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.ndarray | None]:
     """Per-candidate log-odds score of every building voter (None = abstains)."""
     mod = ctx.modality
@@ -92,7 +170,7 @@ def building_scores(ctx: PipelineContext, cands: pd.DataFrame) -> dict[str, np.n
         "step_edge": ramp(a("step_frac"), R["step_edge"][mod]),
         "planarity": planarity,
         # an outline of a few cells always looks boxy: scale the vote by how many cells the perimeter has
-        "rectilin": (ramp(a("rectilin"), R["rectilin"][mod]) * np.clip(
+        "rectilin": (ramp(_rect_eff(cands), R["rectilin"][mod]) * np.clip(
             (np.sqrt(a("area_m2")) / ctx.grid.res - C.RECTILIN_MIN_SIDE_CELLS) / C.RECTILIN_FULL_SIDE_CELLS, 0, 1)
         ).astype(np.float32) if _has(cands, "rectilin") else None,
         "pt_flat": ramp(a("pt_planar_frac"), R["pt_flat"][mod]) if has_pt else None,
@@ -148,6 +226,12 @@ def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:
         return cands if cands is not None else pd.DataFrame()
     scores = building_scores(ctx, cands)
     total, contrib = fuse(scores, weights_for(C.BUILDING_WEIGHTS, ctx.modality), C.BUILDING_PRIOR)
+    if C.OUTLINE.get("context", True):
+        # second pass: small / low candidates judged against the confident buildings of the first pass
+        scores["context"] = context_votes(ctx, cands, scores, total)
+        before = total > 0
+        total, contrib = fuse(scores, weights_for(C.BUILDING_WEIGHTS, ctx.modality), C.BUILDING_PRIOR)
+        ctx.reports["building_context"]["flipped_to_building"] = int(((total > 0) & ~before).sum())
     out = cands.copy()
     for name, c in contrib.items():
         out[f"w_{name}"] = np.round(c, 3)

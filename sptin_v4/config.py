@@ -186,6 +186,7 @@ BUILDING_WEIGHTS = {
     "pt_flat":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "pt_disp":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "rectilin":    {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
+    "context":     {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "vehicle_box": {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},
     "vehicle_dales": {"airborne_lidar": 1.0, "uav_photogrammetry": 0.5},
 }
@@ -205,6 +206,18 @@ CALIB = {
 
 # Outline right-angledness only counts on objects big enough to have a real outline (in grid cells):
 # vote x0 below MIN side cells, full strength at MIN + FULL side cells (side = sqrt(area) / cell size)
+# Outline regularity and urban context (building_engine._rect_eff / context_votes)
+OUTLINE = {
+    "circle_max_res": 0.06, "circle_min_r_m": 1.5, "circle_rectilin": 0.75,   # domes / tanks score like a rectangle
+    "context": True,
+    "confident_total": 3.0, "confident_min_area": 25.0,     # first-pass buildings that set the local pattern
+    "small_min_area": 6.0, "small_max_area": 20.0,          # sheds, garages, kiosks
+    "low_min_h": 1.6, "low_max_h": 2.5,                     # single-storey annexes
+    "max_green_penalty": -0.2,                              # green vote below this: not eligible
+    "context_radius_m": 200.0, "context_min_neighbours": 2, "align_tol_deg": 8.0, "align_bonus": 0.8,
+    "wall_touch_m": 0.6, "wall_min_share": 0.25, "wall_bonus": 1.2,
+    "context_max": 1.5,
+}
 RECTILIN_MIN_SIDE_CELLS = 4.0
 RECTILIN_FULL_SIDE_CELLS = 8.0
 

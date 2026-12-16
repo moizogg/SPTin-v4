@@ -50,29 +50,49 @@ def _nanmedian(v: np.ndarray) -> float:
     return float(np.median(v)) if v.size else float("nan")
 
 
-def rectilinearity_by_label(labels: np.ndarray, n: int, tol_cells: float = 1.0) -> np.ndarray:
-    """How right-angled each object's outline is, 0..1 (length-weighted 4-fold orientation coherence).
+def rectilinearity_by_label(labels: np.ndarray, n: int, tol_cells: float = 1.0):
+    """Outline shape per object.
 
-    The outline is simplified to straight segments; each segment votes with its length for its
-    direction modulo 90 deg. Buildings (straight walls at right angles): ~0.6-0.9. Bushes / trees
-    (blobs): ~0.1-0.5. Independent of sensor, so it works for LiDAR and photogrammetry alike.
+    Returns (rectilin, angle_deg, circ_res): length-weighted 4-fold orientation coherence 0..1 (straight
+    walls at right angles ~0.6-0.9, bushes / trees ~0.1-0.5), the dominant wall direction modulo 90 deg,
+    and the relative residual sigma_R / R of a circle fitted to the outline (domes, tanks, round huts
+    < 0.06; NaN when the outline is too small). Independent of sensor.
     """
     from skimage.measure import approximate_polygon, find_contours
 
     out = np.full(n, np.nan)
+    ang = np.full(n, np.nan)
+    circ = np.full(n, np.nan)
     for i, sl in enumerate(ndimage.find_objects(labels, max_label=n)):
         if sl is None:
             continue
         m = np.pad(labels[sl] == i + 1, 2).astype(np.float32)
         tot, acc = 0.0, 0j
-        for c in find_contours(m, 0.5):
+        conts = find_contours(m, 0.5)
+        for c in conts:
             p = approximate_polygon(c, tolerance=tol_cells)
             v = np.diff(p, axis=0)
             seg = np.hypot(v[:, 0], v[:, 1])
             acc += (seg * np.exp(4j * np.arctan2(v[:, 0], v[:, 1]))).sum()
             tot += seg.sum()
         out[i] = abs(acc) / tot if tot > 0 else np.nan
-    return out
+        if tot > 0:
+            ang[i] = (np.degrees(np.angle(acc)) / 4.0) % 90.0
+        # circle fit (algebraic, Kasa) on the longest (outer) contour
+        if conts:
+            c = max(conts, key=len)
+            if len(c) >= 12:
+                x, y = c[:, 1], c[:, 0]
+                A = np.c_[2 * x, 2 * y, np.ones_like(x)]
+                b = x * x + y * y
+                try:
+                    (cx, cy, k), *_ = np.linalg.lstsq(A, b, rcond=None)
+                    r = np.sqrt(max(k + cx * cx + cy * cy, 0.0))
+                    if r > 0:
+                        circ[i] = float(np.std(np.hypot(x - cx, y - cy) - r) / r)
+                except np.linalg.LinAlgError:
+                    pass
+    return out, ang, circ
 
 
 def _cells(m: float, res: float) -> int:
@@ -157,6 +177,8 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
     edge_frac = ndimage.mean((edt * res <= C.EDGE_FRAC_DIST_M).astype(np.float64), labels, idx)
     l1, l2 = pca_axes_by_label(labels, idx, ctx.grid)
 
+    rect_, rect_ang, rect_circ = rectilinearity_by_label(labels, n)
+
     def opt(key: str) -> np.ndarray:
         return nanmean_by_label(R[key].astype(np.float64), labels, idx) if key in R else np.full(n, np.nan)
 
@@ -176,7 +198,9 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
             # area / (widest inscribed width)^2: houses 1-4, long sheds ~7, hedge rows / walls of ANY
             # shape (curved, L, loops) 10+
             "thinness": (np.bincount(labels.ravel(), minlength=n + 1)[1:] * res * res) / np.maximum(min_width, res) ** 2,
-            "rectilin": rectilinearity_by_label(labels, n),
+            "rectilin": rect_,
+            "outline_angle": rect_ang,
+            "circ_res": rect_circ,
             "edge_frac": edge_frac,
             "ndvi_mean": opt("ndvi"),
             "exg_rel_mean": opt("exg_rel"),
