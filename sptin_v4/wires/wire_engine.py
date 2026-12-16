@@ -424,28 +424,54 @@ def detect_towers(ctx: PipelineContext) -> None:
     if ctx.rgb is not None:
         from sptin_v4.vegetation.veg_engine import is_green
         green = is_green(ctx)
-    # wire points in the last metres before a structure: the fit stops a bit short of where the wire
-    # attaches; points that lie exactly on a wire's curve extended up to TOWER_WIRE_EXTEND_M past its ends
-    # are wire, not tower (only the structure itself is left for the tower)
-    idxw = _CellIndex(ctx, und & (hag >= C.WIRE_RECRUIT_MIN_HAG))
+    # wire points next to poles: near a pole the wire bends (cusp) and the fitted curve misses its last
+    # metres. Follow each wire in its own vertical plane: starting from its wire points, take undecided
+    # points that lie on the wire's line in plan (within WIRE_RECRUIT_M) and touch the chain (<= 0.6 m),
+    # moving along the wire, never steeper than 45 degrees, so the chain cannot climb down a pole.
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    idxw = _CellIndex(ctx, (~ctx.is_ground) & ((lab == C.CLS_UNDECIDED) | (lab == C.CLS_WIRE))
+                      & (hag >= C.WIRE_RECRUIT_MIN_HAG))
     tol = C.WIRE_RECRUIT_M
+    e = C.TOWER_WIRE_EXTEND_M
     n_ext = 0
+    # only points hanging in open air may join (leaves of a tree under the line do not)
+    free = np.zeros(ctx.n, bool)
+    if spans:
+        free = _free_hanging(ctx, und & (hag >= C.WIRE_RECRUIT_MIN_HAG))
     for sp in spans:
         o_ = sp["o"]
-        lo = sp["smin"] - sp.get("walk", (0, 0))[0]
-        hi = sp["smax"] + sp.get("walk", (0, 0))[1]
-        e = C.TOWER_WIRE_EXTEND_M
-        cand = idxw.corridor(o_, {**sp, "smin": lo, "smax": hi}, tol + 0.5, e, e)
-        if cand.size == 0:
+        cand = idxw.corridor(o_, sp, tol + 0.5, e, e)
+        if cand.size < 2:
             continue
         Pq = ctx.xyz[cand] - o_
-        t = (Pq[:, :2] - sp["c"]) @ sp["u"]
-        lat = np.abs((Pq[:, :2] - sp["c"]) @ np.array([-sp["u"][1], sp["u"][0]]))
-        dz = np.abs(sp["poly"][0] * t * t + sp["poly"][1] * t + sp["poly"][2] - Pq[:, 2])
-        ext = ((t < lo) | (t > hi)) & (t >= lo - e) & (t <= hi + e) & (lat <= tol) & (dz <= tol)
-        sel_ = cand[ext & (lab[cand] == C.CLS_UNDECIDED)]
-        lab[sel_] = C.CLS_WIRE
-        n_ext += int(sel_.size)
+        d2 = Pq[:, :2] - sp["c"]
+        t = d2 @ sp["u"]
+        lat = np.abs(d2 @ np.array([-sp["u"][1], sp["u"][0]]))
+        dout = np.maximum(np.maximum(sp["smin"] - t, t - sp["smax"]), 0.0)
+        dzc = np.abs(sp["poly"][0] * t * t + sp["poly"][1] * t + sp["poly"][2] - Pq[:, 2])
+        isw0 = lab[cand] == C.CLS_WIRE
+        ok = (lat <= tol) & (t >= sp["smin"] - e) & (t <= sp["smax"] + e) \
+            & (isw0 | (free[cand] & (dzc <= 1.0 + 0.2 * dout)))
+        cand, t, zq = cand[ok], t[ok], Pq[ok, 2]
+        isw = lab[cand] == C.CLS_WIRE
+        if cand.size < 2 or not isw.any() or isw.all():
+            continue
+        SZ = np.c_[t, zq]
+        pr = cKDTree(SZ).query_pairs(0.6, output_type="ndarray")
+        if pr.size == 0:
+            continue
+        flat = np.abs(SZ[pr[:, 0], 1] - SZ[pr[:, 1], 1]) <= np.abs(SZ[pr[:, 0], 0] - SZ[pr[:, 1], 0]) + 0.1
+        pr = pr[flat]
+        m = cand.size
+        g_ = coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(m, m))
+        _, cc = connected_components(g_, directed=False)
+        good = np.zeros(cc.max() + 1, bool)
+        good[cc[isw]] = True
+        take = cand[good[cc] & ~isw & (lab[cand] == C.CLS_UNDECIDED)]
+        lab[take] = C.CLS_WIRE
+        n_ext += int(take.size)
     und = (~ctx.is_ground) & (lab == C.CLS_UNDECIDED)
     ctx.reports["wire_end_points"] = n_ext
     seed_pts = und & ~green & (hag >= C.TOWER_SEED_HAG)
