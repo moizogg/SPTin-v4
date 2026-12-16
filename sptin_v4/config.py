@@ -376,6 +376,7 @@ FENCE_SHAPE_MAX_CUT = 0.5
 FENCE_SHAPE_BAND_M = 0.6          # height band: structure within +-this of a cell's top counts as the same object
 FENCE_SHAPE_RIM_DH = 1.0          # a thin rim next to something this much taller is a (smeared) roof edge
 FENCE_SHAPE_MAX_HUG = 0.5         # pieces with this share of cells near a building are building edges
+FENCE_SHAPE_SPT_FENCE_P = 0.4      # lidar: points SPT calls fence at least this sure are not plant (mesh fences look porous)
 FENCE_SHAPE_POINT_MIN_H = 0.25    # wall points: undecided points at least this high in wall cells
 # --- ridge detector ---
 FENCE_RIDGE_SIDE_MIN_M = 0.6      # a crest must stand above the lowest point between these distances on both sides

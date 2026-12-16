@@ -59,9 +59,18 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     raised = pool & (hag >= min_h)
     vt = np.nan_to_num(ctx.feats.get("veg_total", np.zeros(ctx.n)), nan=0.0)
     plant_pt = vt >= C.FENCE_V_PLANT_MIN
+    n_rescued = 0
     if _per(C.FENCE_PLANT_BY_GREEN, mod):
         from sptin_v4.vegetation.veg_engine import is_green
         plant_pt = is_green(ctx)
+    else:
+        # lidar: a chain-link or mesh fence is see-through, so its shape votes "plant"; where SPT
+        # (trained on DALES, which has a fence class) says fence, the plant vote does not count
+        pf = ctx.probs.get("dales_fence") if getattr(ctx, "probs", None) else None
+        if pf is not None:
+            rescue = plant_pt & (np.nan_to_num(np.asarray(pf, np.float32), nan=0.0) >= C.FENCE_SHAPE_SPT_FENCE_P)
+            n_rescued = int(rescue.sum())
+            plant_pt = plant_pt & ~rescue
     n_r = np.bincount(cell[raised], minlength=n_cells)
     n_p = np.bincount(cell[raised & plant_pt], minlength=n_cells)
     top = np.full(n_cells, -np.inf)
@@ -157,6 +166,7 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     ctx.reports["fence_decisions"] = counts
     ctx.reports["n_fence_points"] = int(put.sum())
     ctx.reports["fence_calibration"] = {"engine": "shape", "max_width_m": wmax, "cells_struct": int(struct.sum()),
-                                        "cells_thin": int(thin.sum()), "cells_wall": int(wall_cells.sum())}
+                                        "cells_thin": int(thin.sum()), "cells_wall": int(wall_cells.sum()),
+                                        "spt_fence_rescued_pts": n_rescued}
     logger.info("Fences (shape): %s | %d points", counts, int(put.sum()))
     return df
