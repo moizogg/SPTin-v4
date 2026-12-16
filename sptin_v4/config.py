@@ -1,8 +1,18 @@
 # sptin_v4/config.py
 """Every tunable number of SPTinVisualizer V4.0. Change values here only."""
 
+import os
+
 MODALITIES = ("airborne_lidar", "uav_photogrammetry")
-OUT_ROOT = "/content/sptin_out"
+# Where everything lives. On Colab (SPTIN_HOME unset): outputs in /content, caches on Drive.
+# On any other machine set SPTIN_HOME to one folder: outputs go to <home>/out, caches to <home>/cache.
+SPTIN_HOME = os.environ.get("SPTIN_HOME", "")
+if SPTIN_HOME:
+    OUT_ROOT = os.path.join(SPTIN_HOME, "out")
+    CACHE_ROOT = os.path.join(SPTIN_HOME, "cache")
+else:
+    OUT_ROOT = "/content/sptin_out"
+    CACHE_ROOT = "/content/drive/MyDrive/sptin_cache"
 
 # ---------- general ----------
 CHUNK_POINTS = 2_000_000
@@ -48,7 +58,7 @@ AERIAL_CHECK = {"max_density": 1500.0, "layer_gap_m": 1.5, "layer_min_density": 
 REQUIRE_PDAL_GROUND = True        # stop if real PDAL SMRF did not run
 GROUND_METHOD = "smrf"            # "smrf" (default) or "smrf_or_csf" (old V3.3 union: any roof either filter
                                   # gets wrong is lost -> big flat roofs in dense towns became ground)
-GROUND_CACHE_DIR = "/content/drive/MyDrive/sptin_cache/ground"   # "" disables caching
+GROUND_CACHE_DIR = os.path.join(CACHE_ROOT, "ground")   # "" disables caching
 SMRF_WINDOW_M = 60.0              # must exceed the widest building/roof block (PDAL guidance)
 # SMRF only removes an object if it rises more than slope x window above its surroundings, so with the
 # PDAL default slope 0.15 a 3 m roof block wider than ~20 m is never removed (Multan: joined roofs stayed
@@ -89,7 +99,7 @@ TEXTURE_MAX_RES_M = 0.35          # above this grid size, texture is not compute
 
 # ---------- map voter ----------
 MAP_ENABLED = True
-MAP_CACHE_DIR = "/content/drive/MyDrive/sptin_cache/maps"
+MAP_CACHE_DIR = os.path.join(CACHE_ROOT, "maps")
 MAP_BBOX_MARGIN_M = 50.0
 MAP_BUFFER_M = 1.0
 MAP_MIN_BUILDINGS_IN_BBOX = 3
@@ -355,12 +365,11 @@ SMOOTH_MIN_AGREE = 6
 
 # ---------- expert caches (DALES / FLAIR probabilities computed outside this pipeline) ----------
 # Each expert writes one (N, k) float16 .npy per input file, in the input's point order.
-EXPERT_CACHE_DIRS = (
-    "/content/drive/MyDrive/sptin_cache/experts",
+EXPERT_CACHE_DIRS = (os.path.join(CACHE_ROOT, "experts"),) + (() if SPTIN_HOME else (
     "/content/drive/MyDrive/SPTinVisualizer_v8",
     "/content/work_cache",
     "/content",
-)
+))
 DALES_PROBS_PATH = None          # explicit path overrides the search, e.g. "/content/drive/MyDrive/x_dales_probs_f16.npy"
 FLAIR_PROBS_PATH = None
 DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fence": 5, "pole": 6, "building": 7}

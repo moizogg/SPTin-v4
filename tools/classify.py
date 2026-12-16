@@ -34,7 +34,7 @@ NAMES = {1: "unclassified", 2: "ground", 3: "low veg", 4: "medium veg", 5: "high
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("las")
-    ap.add_argument("--copy-to", default="/content/drive/MyDrive/sptin_output")
+    ap.add_argument("--copy-to", default=os.path.join(C.SPTIN_HOME, "results") if C.SPTIN_HOME else "/content/drive/MyDrive/sptin_output")
     a = ap.parse_args()
     from tqdm import tqdm
 

@@ -15,12 +15,15 @@ import numpy as np
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("las")
-    ap.add_argument("--out-dir", default="/content/drive/MyDrive/sptin_cache/experts")
+    ap.add_argument("--out-dir", default=None, help="default: <cache>/experts")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     from sptin_v4.ground_v4 import run_ground
     from sptin_v4.io_las import read_las
 
+    from sptin_v4 import config as C
+    if a.out_dir is None:
+        a.out_dir = os.path.join(C.CACHE_ROOT, "experts")
     ctx = read_las(a.las)
     run_ground(ctx)
     hag = np.nan_to_num(np.asarray(ctx.hag, dtype=np.float32), nan=0.0)   # metres

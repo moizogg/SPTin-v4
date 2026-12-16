@@ -255,9 +255,12 @@ def save_preview(x, y, z, probs, path_png: str, res: float = 0.5):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("las")
-    ap.add_argument("--spt-dir", default="/content/superpoint_transformer")
-    ap.add_argument("--ckpt", default="/content/drive/MyDrive/sptin_cache/models/spt-2_dales.ckpt")
-    ap.add_argument("--out-dir", default="/content/drive/MyDrive/sptin_cache/experts")
+    home = os.environ.get("SPTIN_HOME", "")
+    base = home or "/content"
+    cache = os.path.join(home, "cache") if home else "/content/drive/MyDrive/sptin_cache"
+    ap.add_argument("--spt-dir", default=os.path.join(base, "superpoint_transformer"))
+    ap.add_argument("--ckpt", default=os.path.join(cache, "models", "spt-2_dales.ckpt"))
+    ap.add_argument("--out-dir", default=os.path.join(cache, "experts"))
     ap.add_argument("--tile", type=float, default=None, help="core tile side in metres (default: auto from density)")
     ap.add_argument("--halo", type=float, default=20.0, help="context margin around each tile, metres")
     ap.add_argument("--target-pts", type=float, default=2.0e6, help="auto tile size aims at this many points per tile incl. halo")
