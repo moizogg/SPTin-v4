@@ -35,8 +35,24 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
             las.write(tmp)
         else:
             raise
+    _copy_header_bounds(in_path, tmp)
     os.replace(tmp, out_path)
     return out_path
+
+
+_BOUNDS_AT, _BOUNDS_LEN = 179, 48   # LAS public header: max/min X, Y, Z as 6 little-endian doubles (all versions)
+
+
+def _copy_header_bounds(src: str, dst: str) -> None:
+    """laspy recomputes the header bounding box on write; put the input's own values back so the
+    header matches the input byte for byte (the header block is uncompressed in LAZ too)."""
+    with open(src, "rb") as fh:
+        head = fh.read(_BOUNDS_AT + _BOUNDS_LEN)
+    with open(dst, "r+b") as fh:
+        if fh.read(4) != b"LASF" or head[:4] != b"LASF":
+            return
+        fh.seek(_BOUNDS_AT)
+        fh.write(head[_BOUNDS_AT:_BOUNDS_AT + _BOUNDS_LEN])
 
 
 def verify_bit_exact(in_path: str, out_path: str) -> bool:
@@ -56,7 +72,10 @@ def verify_bit_exact(in_path: str, out_path: str) -> bool:
     checks.append(("point count", len(a.points) == len(b.points)))
     checks.append(("scales", np.array_equal(ha.scales, hb.scales)))
     checks.append(("offsets", np.array_equal(ha.offsets, hb.offsets)))
-    checks.append(("bounds", np.array_equal(ha.mins, hb.mins) and np.array_equal(ha.maxs, hb.maxs)))
+    same_b = np.array_equal(ha.mins, hb.mins) and np.array_equal(ha.maxs, hb.maxs)
+    checks.append(("bounds", same_b))
+    if not same_b:
+        print(f"  bounds in: {list(ha.mins)} {list(ha.maxs)}\n  bounds out: {list(hb.mins)} {list(hb.maxs)}")
     checks.append(("points by return", np.array_equal(np.asarray(ha.number_of_points_by_return),
                                                       np.asarray(hb.number_of_points_by_return))))
     same_n = len(a.points) == len(b.points)
