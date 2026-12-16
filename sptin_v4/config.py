@@ -60,6 +60,7 @@ SMRF_SCALAR = 1.25               # extra height tolerance per unit of local slop
 
 # ---------- point features ----------
 ROUGH_K = 20
+PCA_K = 16                        # neighbours for normals / planarity / scattering (V3.3 default)
 ROUGH_MIN_HAG = 0.3
 ROUGH_VOXEL_M = 0.15
 ROUGH_RIDGE = 1e-6

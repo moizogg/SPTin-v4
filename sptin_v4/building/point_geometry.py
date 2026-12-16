@@ -29,6 +29,20 @@ from sptin_v4.context import PipelineContext
 logger = logging.getLogger("sptin_v4")
 
 
+def _run_chunks(fn, m: int, chunk: int) -> None:
+    """Call fn((start, end)) for every chunk of range(m) on all cores (numpy/scipy release the GIL).
+    Each chunk writes its own slice, so the result does not depend on the number of cores."""
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+    chunks = [(s, min(s + chunk, m)) for s in range(0, m, chunk)]
+    if len(chunks) <= 1:
+        for c in chunks:
+            fn(c)
+        return
+    with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as ex:
+        list(ex.map(fn, chunks))
+
+
 def local_pca(pts: np.ndarray, query: np.ndarray, k: int, r: float, chunk: int = 200_000):
     """Plane fit on each query point's k nearest neighbours (within r).
 
@@ -40,8 +54,8 @@ def local_pca(pts: np.ndarray, query: np.ndarray, k: int, r: float, chunk: int =
     resid = np.full(m, np.nan, np.float32)
     normal = np.full((m, 3), np.nan, np.float32)
     nnb = np.zeros(m, np.int16)
-    for s in range(0, m, chunk):
-        e = min(s + chunk, m)
+    def work(se):
+        s, e = se
         d, idx = tree.query(query[s:e], k=k, distance_upper_bound=r)
         ok = np.isfinite(d)                                   # (b,k)
         idx = np.where(ok, idx, 0)
@@ -58,6 +72,8 @@ def local_pca(pts: np.ndarray, query: np.ndarray, k: int, r: float, chunk: int =
         resid[s:e] = np.where(good, np.sqrt(np.maximum(val[:, 0], 0.0)), np.nan)
         normal[s:e] = np.where(good[:, None], nvec, np.nan)
         nnb[s:e] = cnt[:, 0].astype(np.int16)
+
+    _run_chunks(work, m, min(chunk, 50_000))
     return resid, normal, nnb
 
 
@@ -71,8 +87,8 @@ def patch_inlier_ratio(pts: np.ndarray, query: np.ndarray, k: int, r: float, tol
     """
     tree = cKDTree(pts)
     out = np.full(len(query), np.nan, np.float32)
-    for s in range(0, len(query), chunk):
-        e = min(s + chunk, len(query))
+    def work(se):
+        s, e = se
         d, idx = tree.query(query[s:e], k=k, distance_upper_bound=r)
         ok = np.isfinite(d)
         nb = pts[np.where(ok, idx, 0)].astype(np.float64)
@@ -89,6 +105,8 @@ def patch_inlier_ratio(pts: np.ndarray, query: np.ndarray, k: int, r: float, tol
         n_ok = ok.sum(1)
         inl = ((dist < tol) & ok).sum(1) / np.maximum(n_ok, 1)
         out[s:e] = np.where(n_ok >= 10, inl, np.nan)
+
+    _run_chunks(work, len(query), min(chunk, 20_000))
     return out
 
 

@@ -85,10 +85,11 @@ def verify_bit_exact(in_path: str, out_path: str) -> bool:
         ok = same_n and np.array_equal(np.asarray(a[name]), np.asarray(b[name]))
         checks.append((f"field {name}", bool(ok)))
     if same_n:
-        expect = laspy.read(in_path)
-        expect.classification = np.asarray(b.classification)
+        # the input with the output's classes put in must equal the output byte for byte
+        # (reuses the input already read; every field check above is done, so it may be changed)
+        a.classification = np.asarray(b.classification)
         checks.append(("raw point bytes (only classification differs)",
-                       expect.points.array.tobytes() == b.points.array.tobytes()))
+                       np.array_equal(a.points.array.view(np.uint8), b.points.array.view(np.uint8))))
     def _vlr(v):
         try:
             data = bytes(v.record_data_bytes())

@@ -53,6 +53,67 @@ def quadric_roughness(pts: np.ndarray, k: int, ridge: float) -> np.ndarray:
     return out
 
 
+def _local_features(sub_pts: np.ndarray, k_pca: int, k_rough: int, ridge: float):
+    """PCA shape features (k_pca neighbours, same maths as V3.3 compute_pca_features) and quadric roughness
+    (k_rough neighbours) from ONE neighbour search, chunked over all cores. Returns (nz, scattering,
+    planarity, linearity, rough) float32 arrays for ``sub_pts``."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    m = len(sub_pts)
+    k = min(max(k_pca, k_rough), m)
+    kp = min(k_pca, m)
+    tree = cKDTree(sub_pts)
+    nz = np.empty(m, np.float32)
+    sct = np.empty(m, np.float32)
+    pln = np.empty(m, np.float32)
+    lin = np.empty(m, np.float32)
+    rough = np.full(m, np.nan, np.float32)
+    eye = ridge * np.eye(6)
+    eps = 1e-12
+    do_rough = m >= k_rough
+
+    def work(se):
+        s, e = se
+        _, nn = tree.query(sub_pts[s:e], k=k, workers=1)
+        if k == 1:
+            nn = nn[:, None]
+        # --- PCA on the first k_pca neighbours (V3.3 maths)
+        nb = sub_pts[nn[:, :kp]]
+        cen = nb - np.mean(nb, axis=1, keepdims=True)
+        cov = np.matmul(cen.transpose(0, 2, 1), cen) / float(kp)
+        w, v = np.linalg.eigh(cov)
+        w = np.maximum(w, 0.0)
+        l3, l2, l1 = w[:, 0], w[:, 1], w[:, 2]
+        nrm = v[:, :, 0]
+        nz[s:e] = np.abs(nrm[:, 2] / np.maximum(np.linalg.norm(nrm, axis=1), eps))
+        ok = l1 > eps
+        den = np.where(ok, l1 + eps, 1.0)
+        lin[s:e] = np.clip(np.where(ok, (l1 - l2) / den, 0.0), 0.0, 1.0)
+        pln[s:e] = np.clip(np.where(ok, (l2 - l3) / den, 0.0), 0.0, 1.0)
+        sct[s:e] = np.clip(np.where(ok, l3 / den, 0.0), 0.0, 1.0)
+        # --- quadric roughness on k_rough neighbours
+        if do_rough:
+            d = sub_pts[nn[:, :k_rough]] - sub_pts[s:e, None, :]
+            dx, dy, dz = d[..., 0], d[..., 1], d[..., 2]
+            A = np.empty(dx.shape + (6,))
+            A[..., 0] = dx * dx
+            A[..., 1] = dy * dy
+            A[..., 2] = dx * dy
+            A[..., 3] = dx
+            A[..., 4] = dy
+            A[..., 5] = 1.0
+            At = A.transpose(0, 2, 1)
+            coef = np.linalg.solve(np.matmul(At, A) + eye, np.matmul(At, dz[..., None]))
+            res = np.matmul(A, coef)[..., 0] - dz
+            rough[s:e] = np.sqrt(np.mean(res * res, axis=1))
+
+    step = 50_000
+    chunks = [(s, min(s + step, m)) for s in range(0, m, step)]
+    with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as ex:
+        list(ex.map(work, chunks))
+    return nz, sct, pln, lin, rough
+
+
 def compute_point_features(ctx: PipelineContext) -> None:
     """Compute per-point 3D geometric, roughness, local multi-return, and spectral features.
 
@@ -97,7 +158,11 @@ def compute_point_features(ctx: PipelineContext) -> None:
     if n_sel > 0:
         pts = (ctx.xyz[sel] - ctx.offset).astype(np.float64)
         keys = np.floor(pts / rough_voxel).astype(np.int64)
-        _, first_idx = np.unique(keys, axis=0, return_index=True)
+        # one voxel per point: a 1-D key in the same order as the old row-wise unique (much faster)
+        kmin = keys.min(axis=0)
+        span = keys.max(axis=0) - kmin + 1
+        key1 = ((keys[:, 0] - kmin[0]) * span[1] + (keys[:, 1] - kmin[1])) * span[2] + (keys[:, 2] - kmin[2])
+        _, first_idx = np.unique(key1, return_index=True)
         sub_pts = pts[first_idx]
         n_sub = int(sub_pts.shape[0])
         logger.info("Voxel subsample (%.3f m): %d -> %d points", rough_voxel, n_sel, n_sub)
@@ -110,24 +175,16 @@ def compute_point_features(ctx: PipelineContext) -> None:
             _, j = sub_tree.query(pts[s:e], k=1, workers=-1)
             nn_sub[s:e] = j
 
-        # Step 1: V3.3 PCA features (normals, scattering, planarity, linearity)
-        compute_pca_features = _import_v33_pca()
-        pca_sub = compute_pca_features(sub_pts)
-        nz[sel] = np.abs(pca_sub["normals"][:, 2])[nn_sub].astype(np.float32)
-        scattering[sel] = pca_sub["scattering"][nn_sub].astype(np.float32)
-        planarity[sel] = pca_sub["planarity"][nn_sub].astype(np.float32)
-        linearity[sel] = pca_sub["linearity"][nn_sub].astype(np.float32)
-
-        # Step 2: Quadric roughness
+        # Shape features (normals, scattering, planarity, linearity) + quadric roughness, one search
+        f_nz, f_sct, f_pln, f_lin, f_rough = _local_features(sub_pts, C.PCA_K, C.ROUGH_K, C.ROUGH_RIDGE)
+        nz[sel] = f_nz[nn_sub]
+        scattering[sel] = f_sct[nn_sub]
+        planarity[sel] = f_pln[nn_sub]
+        linearity[sel] = f_lin[nn_sub]
         if n_sub >= C.ROUGH_K:
-            rough_sub = quadric_roughness(sub_pts, C.ROUGH_K, C.ROUGH_RIDGE)
-            rough[sel] = rough_sub[nn_sub]
+            rough[sel] = f_rough[nn_sub]
         else:
-            logger.warning(
-                "Only %d voxel points (< C.ROUGH_K=%d); leaving rough as NaN",
-                n_sub,
-                C.ROUGH_K,
-            )
+            logger.warning("Only %d voxel points (< C.ROUGH_K=%d); leaving rough as NaN", n_sub, C.ROUGH_K)
 
     # Step 1 (continued): exg
     if ctx.rgb is not None:
