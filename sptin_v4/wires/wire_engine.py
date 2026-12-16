@@ -318,16 +318,28 @@ def detect_towers(ctx: PipelineContext) -> None:
     np.maximum.at(zabs, pc[sel], ctx.xyz[sel, 2])
     keep = np.zeros(k + 1, bool)
     n_end = n_through = 0
+    diag = []
     for i in range(1, k + 1):
         s = sl[i - 1]
         hy, hx = (s[0].stop - s[0].start) * g.res, (s[1].stop - s[1].start) * g.res
-        if top[i] < C.TOWER_MIN_H or max(hy, hx) > C.TOWER_MAX_SIZE_M:
+        if top[i] < C.TOWER_MIN_H:
+            continue
+        cx0 = g.x0 + (s[1].start + s[1].stop) / 2 * g.res
+        cy0 = g.y0 + (s[0].start + s[0].stop) / 2 * g.res
+        dend = float(np.min(np.hypot(ends[:, 0] - cx0, ends[:, 1] - cy0)))
+        rec = {"x": round(cx0, 1), "y": round(cy0, 1), "top_m": round(float(top[i]), 1),
+               "size_m": round(max(hy, hx), 1), "nearest_wire_end_m": round(dend, 1)}
+        if max(hy, hx) > C.TOWER_MAX_SIZE_M:
+            rec["decision"] = "too big (merged with surroundings?)"
+            diag.append(rec)
             continue
         near = ((ey >= s[0].start - reach) & (ey < s[0].stop + reach) & (ex >= s[1].start - reach)
                 & (ex < s[1].stop + reach))
         if near.sum() >= C.TOWER_MIN_WIRE_ENDS:
             keep[i] = True
             n_end += 1
+            rec["decision"] = f"tower: {int(near.sum())} wire ends"
+            diag.append(rec)
             continue
         # suspension towers: wires do not end there, they pass through the top. Count fitted wires
         # passing over the footprint that the structure reaches up to (a tree under a line stays below)
@@ -352,6 +364,12 @@ def detect_towers(ctx: PipelineContext) -> None:
         if through >= C.TOWER_MIN_WIRES_THROUGH:
             keep[i] = True
             n_through += 1
+            rec["decision"] = f"tower: {through} wires through"
+        else:
+            rec["decision"] = f"rejected: {int(near.sum())} wire ends, {through} wires through"
+        diag.append(rec)
+    diag.sort(key=lambda r: -r["top_m"] * (r["size_m"] > 2))
+    ctx.reports["tower_candidates"] = diag[:25]
     if not keep.any():
         return
     foot = ndimage.binary_dilation(keep[comp], iterations=1)

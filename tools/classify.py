@@ -89,7 +89,12 @@ def main() -> None:
     for k in ("wires", "towers", "poles"):
         if s.get(k):
             print(f"{k}: {s[k]}")
-    print("stage times (s): " + ", ".join(f"{k} {v}" for k, v in (s.get("timings_s") or {}).items()))
+    tc = s.get("tower_candidates") or []
+    if tc:
+        print("tall structures checked for towers (top 25 by height):")
+        for r in tc:
+            print("   ", r)
+    print("has RGB:", (s.get("modality_raw") or {}).get("has_rgb", "?"), "| stage times (s): " + ", ".join(f"{k} {v}" for k, v in (s.get("timings_s") or {}).items()))
     print(f"bit-exact (only the class changed): {'PASS' if s.get('bit_exact') else 'FAIL'}")
     for n in dict.fromkeys(notes):
         print("note:", n)
