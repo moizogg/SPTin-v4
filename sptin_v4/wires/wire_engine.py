@@ -313,7 +313,11 @@ def detect_towers(ctx: PipelineContext) -> None:
     ex = np.floor((ends[:, 0] - g.x0) / g.res).astype(int)
     ey = np.floor((ends[:, 1] - g.y0) / g.res).astype(int)
     reach = max(1, int(round(C.TOWER_ATTACH_M / g.res)))
+    # absolute top height of every structure (ground + HAG of its highest point)
+    zabs = np.full(k + 1, -np.inf)
+    np.maximum.at(zabs, pc[sel], ctx.xyz[sel, 2])
     keep = np.zeros(k + 1, bool)
+    n_end = n_through = 0
     for i in range(1, k + 1):
         s = sl[i - 1]
         hy, hx = (s[0].stop - s[0].start) * g.res, (s[1].stop - s[1].start) * g.res
@@ -323,12 +327,38 @@ def detect_towers(ctx: PipelineContext) -> None:
                 & (ex < s[1].stop + reach))
         if near.sum() >= C.TOWER_MIN_WIRE_ENDS:
             keep[i] = True
+            n_end += 1
+            continue
+        # suspension towers: wires do not end there, they pass through the top. Count fitted wires
+        # passing over the footprint that the structure reaches up to (a tree under a line stays below)
+        cy_, cx_ = np.nonzero(comp[s] == i)
+        wx = g.x0 + (cx_ + s[1].start + 0.5) * g.res
+        wy = g.y0 + (cy_ + s[0].start + 0.5) * g.res
+        through = 0
+        for sp in spans:
+            o_ = sp["o"]
+            dxy = np.c_[wx - o_[0], wy - o_[1]] - sp["c"]
+            t = dxy @ sp["u"]
+            lat = np.abs(dxy @ np.array([-sp["u"][1], sp["u"][0]]))
+            lo = sp["smin"] - sp.get("walk", (0, 0))[0] - C.TOWER_ATTACH_M
+            hi = sp["smax"] + sp.get("walk", (0, 0))[1] + C.TOWER_ATTACH_M
+            on = (lat <= C.TOWER_ATTACH_M) & (t >= lo) & (t <= hi)
+            if not on.any():
+                continue
+            tt = t[on]
+            zw = o_[2] + sp["poly"][0] * tt * tt + sp["poly"][1] * tt + sp["poly"][2]
+            if zabs[i] >= float(zw.min()) - C.TOWER_REACH_BELOW_WIRE_M:
+                through += 1
+        if through >= C.TOWER_MIN_WIRES_THROUGH:
+            keep[i] = True
+            n_through += 1
     if not keep.any():
         return
     foot = ndimage.binary_dilation(keep[comp], iterations=1)
     pts = foot.ravel()[cell] & (~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.TOWER_POINT_MIN_HAG)
     lab[pts] = C.CLS_TOWER
-    ctx.reports["towers"] = {"towers": int(keep.sum()), "points": int(pts.sum())}
+    ctx.reports["towers"] = {"towers": int(keep.sum()), "points": int(pts.sum()), "by_wire_ends": n_end,
+                             "by_wires_through": n_through}
     logger.info("Towers: %s", ctx.reports["towers"])
 
 
