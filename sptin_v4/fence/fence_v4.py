@@ -821,6 +821,9 @@ def run_fences(ctx: PipelineContext) -> pd.DataFrame:
     grid = ctx.grid
     res = grid.res
     mod = ctx.modality
+    if C.FENCE_DETECTOR == "shape":
+        from sptin_v4.fence.fence_shape import run_fences_shape
+        return run_fences_shape(ctx)
     if C.FENCE_DETECTOR == "ridge":
         detect_wall_ridge(ctx)
         return decide_ridge_walls(ctx)

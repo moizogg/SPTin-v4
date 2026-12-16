@@ -362,7 +362,21 @@ DALES_CLASS_INDEX = {"ground": 0, "veg": 1, "car": 2, "truck": 3, "wire": 4, "fe
 FENCE_CAND_MIN_HAG = 0.25
 FENCE_CAND_MAX_HAG = 3.8
 FENCE_ROOF_SHIELD_M = 0.3         # Phase 5 already labels facades; a wide margin here hid compound walls that touch houses (V3.3 used 0.9)
-FENCE_DETECTOR = "ridge"          # "ridge" (crest + straight lines, default), "skeleton", "window" or "both"
+FENCE_DETECTOR = "shape"          # "shape" (no-roof structures, default), "ridge" (crest + straight lines), "skeleton", "window" or "both"
+# --- "shape" engine: a wall is a structure with no roof (thin and long seen from above)
+FENCE_SHAPE_MIN_H = 0.5           # structure = raised at least this much
+FENCE_SHAPE_MAX_H = 4.0           # ... and walls not taller than this
+FENCE_SHAPE_MAX_WIDTH_M = {"airborne_lidar": 1.0, "uav_photogrammetry": 2.0}   # wider than this can hold a roof
+FENCE_SHAPE_PLANT_SHARE = 0.5     # a cell is plant when more than this share of its raised points are plant
+FENCE_SHAPE_MIN_LEN_M = 2.0       # a wall is at least this long
+FENCE_SHAPE_MIN_MEDIAN_H = 0.6    # ... and its top typically this high
+FENCE_SHAPE_HUG_M = 1.0           # "next to something taller" distance
+FENCE_SHAPE_EDGE_M = 1.5          # pieces mostly within this of the scan's outer edge are cut objects, left alone
+FENCE_SHAPE_MAX_CUT = 0.5
+FENCE_SHAPE_BAND_M = 0.6          # height band: structure within +-this of a cell's top counts as the same object
+FENCE_SHAPE_RIM_DH = 1.0          # a thin rim next to something this much taller is a (smeared) roof edge
+FENCE_SHAPE_MAX_HUG = 0.5         # pieces with this share of cells near a building are building edges
+FENCE_SHAPE_POINT_MIN_H = 0.25    # wall points: undecided points at least this high in wall cells
 # --- ridge detector ---
 FENCE_RIDGE_SIDE_MIN_M = 0.6      # a crest must stand above the lowest point between these distances on both sides
 FENCE_RIDGE_SIDE_M = {"airborne_lidar": 1.0, "uav_photogrammetry": 1.5}   # drone walls are smeared wider
