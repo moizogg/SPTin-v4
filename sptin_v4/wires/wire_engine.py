@@ -136,6 +136,13 @@ def detect_wires(ctx: PipelineContext) -> None:
     idx = np.flatnonzero(cand)
     if idx.size < C.WIRE_MIN_PTS:
         return
+    # thin the candidates (fitting needs far fewer points; recruiting later takes them all back)
+    vk = np.floor(ctx.xyz[idx] / C.WIRE_THIN_M).astype(np.int64)
+    vk -= vk.min(0)
+    sp_ = vk.max(0) + 1
+    _, first = np.unique((vk[:, 0] * sp_[1] + vk[:, 1]) * sp_[2] + vk[:, 2], return_index=True)
+    n_cand_all = int(idx.size)
+    idx = idx[np.sort(first)]
     o = ctx.xyz[idx].mean(0)
     P = ctx.xyz[idx] - o
     tree = cKDTree(P)
@@ -150,6 +157,11 @@ def detect_wires(ctx: PipelineContext) -> None:
             continue
         ext = np.ptp(P[m, :2], axis=0).max()
         if ext < C.WIRE_MIN_SPAN_M:
+            continue
+        # wires are line-shaped: a group covering much more ground than a few metres wide strip along
+        # its length is canopy (woods), skip it
+        cells = np.unique(np.floor(P[m, :2]).astype(np.int64), axis=0).shape[0]
+        if cells > C.WIRE_MAX_GROUP_WIDTH_M * ext:
             continue
         sp = _ransac_spans(P[m], hag[idx[m]], rng)
         spans.extend(sp)
@@ -174,7 +186,7 @@ def detect_wires(ctx: PipelineContext) -> None:
     ctx.reports["wire_isolation"] = sorted(sp["isolation"] for sp in spans)
     spans = kept
     if not spans:
-        ctx.reports["wires"] = {"spans": 0, "points": 0, "candidates": int(idx.size)}
+        ctx.reports["wires"] = {"spans": 0, "points": 0, "candidates": n_cand_all}
         return
     # recruit: every undecided raised point near a kept curve
     pool = np.flatnonzero((~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.WIRE_RECRUIT_MIN_HAG))
@@ -201,7 +213,7 @@ def detect_wires(ctx: PipelineContext) -> None:
         sp["walk"] = (round(float(sp["smin"] - lo), 1), round(float(hi - sp["smax"]), 1))
         wire[pool[on & (s >= lo) & (s <= hi)]] = True
     lab[wire] = C.CLS_WIRE
-    ctx.reports["wires"] = {"spans": len(spans), "points": int(wire.sum()), "candidates": int(idx.size),
+    ctx.reports["wires"] = {"spans": len(spans), "points": int(wire.sum()), "candidates": n_cand_all,
                             "length_m": round(float(sum(s["smax"] - s["smin"] for s in spans)), 1)}
     ctx.wire_spans = [{**s, "o": o} for s in spans]
     logger.info("Wires: %s", ctx.reports["wires"])
@@ -278,27 +290,33 @@ def detect_poles(ctx: PipelineContext) -> None:
     hag = np.nan_to_num(ctx.hag, nan=0.0)
     cell = ctx.cell
     raised = (~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.POLE_CELL_MIN_HAG)
+    green = np.zeros(ctx.n, bool)
     if ctx.rgb is not None:
         from sptin_v4.vegetation.veg_engine import is_green
-        raised &= ~is_green(ctx)
+        green = is_green(ctx)
     n = H * W
-    occ = (np.bincount(cell[raised], minlength=n) > 0).reshape(H, W)
+    # thinness is judged on everything raised (leaves too): a trunk under its crown is not a pole
+    anyr = (~ctx.is_ground) & (hag >= C.POLE_CELL_MIN_HAG)
+    occ = (np.bincount(cell[anyr], minlength=n) > 0).reshape(H, W)
     comp, k = ndimage.label(occ, structure=np.ones((3, 3), bool))
     if not k:
         return
     pc = comp.ravel()[cell]
-    sel = raised & (pc > 0)
+    sel = anyr & (pc > 0)
     top = np.zeros(k + 1)
     np.maximum.at(top, pc[sel], hag[sel])
     low = np.full(k + 1, np.inf)
     np.minimum.at(low, pc[sel], hag[sel])
+    gshare = np.bincount(pc[sel], weights=green[sel].astype(float), minlength=k + 1) / np.maximum(
+        np.bincount(pc[sel], minlength=k + 1), 1)
     # thinness: a pole fits in a small square at every height; we use its whole top-view extent
     sl = ndimage.find_objects(comp)
     keep = np.zeros(k + 1, bool)
     for i in range(1, k + 1):
         s = sl[i - 1]
         w = max(s[0].stop - s[0].start, s[1].stop - s[1].start) * g.res
-        if w <= C.POLE_MAX_WIDTH_M and top[i] >= C.POLE_MIN_H and low[i] <= C.POLE_MAX_BASE_H:
+        if (w <= C.POLE_MAX_WIDTH_M and top[i] >= C.POLE_MIN_H and low[i] <= C.POLE_MAX_BASE_H
+                and gshare[i] < C.POLE_MAX_GREEN):
             keep[i] = True
     if not keep.any():
         return
