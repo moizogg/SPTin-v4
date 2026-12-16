@@ -19,9 +19,11 @@ from matplotlib.patches import Patch  # noqa: E402
 from sptin_v4 import config as C  # noqa: E402
 
 CLS_COL = {0: (0.3, 0.3, 0.3), 1: (1.0, 0.0, 1.0), 2: (0.55, 0.4, 0.25), 3: (0.6, 0.95, 0.4),
-           4: (0.2, 0.75, 0.2), 5: (0.0, 0.45, 0.1), 6: (1.0, 0.1, 0.1), 20: (1.0, 0.85, 0.0)}
+           4: (0.2, 0.75, 0.2), 5: (0.0, 0.45, 0.1), 6: (1.0, 0.1, 0.1), 20: (1.0, 0.85, 0.0),
+           14: (0.1, 0.3, 1.0), 15: (0.0, 0.85, 0.9), 64: (1.0, 0.35, 0.8)}
 CLS_NAME = {1: "1 unclassified (cars, clutter)", 2: "2 ground", 3: "3 low veg <0.5 m", 4: "4 medium veg 0.5-2 m",
-            5: "5 high veg >=2 m", 6: "6 building", 20: "20 fence"}
+            5: "5 high veg >=2 m", 6: "6 building", 20: "20 fence",
+            14: "14 wire", 15: "15 tower", 64: "64 pole"}
 
 
 def class_image(ctx, lab):

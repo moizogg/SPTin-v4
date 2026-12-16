@@ -29,7 +29,10 @@ CLS_MED_VEG = 4
 CLS_HIGH_VEG = 5
 CLS_BUILDING = 6
 CLS_FENCE = 20
-ALLOWED_OUTPUT_CLASSES = (1, 2, 3, 4, 5, 6, 20)
+CLS_WIRE = 14                # ASPRS wire - conductor
+CLS_TOWER = 15               # ASPRS transmission tower
+CLS_POLE = 64                # no ASPRS code for poles; user-definable
+ALLOWED_OUTPUT_CLASSES = (1, 2, 3, 4, 5, 6, 14, 15, 20, 64)
 VEG_LOW_MAX_HAG = 0.5
 VEG_MED_MAX_HAG = 2.0
 NOISE_LOW_HAG = -0.5         # non-ground points below this HAG become class 1
@@ -509,3 +512,48 @@ TIDY_BLOCK_DISK_M = 2.0            # ... wide enough to hold a roof ...
 TIDY_BLOCK_MIN_H = 1.5             # ... at least this high ...
 TIDY_BLOCK_MAX_H = 8.0
 TIDY_BLOCK_MAX_TOP_RANGE_M = 0.5   # ... with a flat top (p90 - median of the top; edges smear lower) -> building
+
+# --- wires (sptin_v4/wires/wire_engine.py)
+WIRE_ENABLED = True
+WIRE_MIN_HAG = 3.0                 # wire candidates hang at least this high
+WIRE_MIN_LINEARITY = 0.6           # ... look like a line (PCA), or SPT says wire/pole with p >= WIRE_SPT_P
+WIRE_SPT_P = 0.5
+WIRE_CELL_M = 0.5                  # free-hanging test: top-view cell size ...
+WIRE_BELOW_MIN_HAG = 0.5           # ... nothing raised (>= this) lower than the lowest candidate minus ...
+WIRE_CLEAR_M = 1.0                 # ... this clearance
+WIRE_LINK_M = 1.5                  # candidates closer than this form one group
+WIRE_MIN_PTS = 10
+WIRE_RANSAC_HYP = 256
+WIRE_SCORE_PTS = 4000
+WIRE_MAX_FITS = 40                 # RANSAC rounds per group
+WIRE_TOL_XY_M = 0.25               # line fit tolerance seen from above
+WIRE_TOL_Z_M = 0.2                 # parabola fit tolerance seen from the side
+WIRE_MIN_SPAN_M = 15.0             # a kept span is at least this long ...
+WIRE_COVER_BIN_M = 1.0
+WIRE_MIN_COVER = 0.3               # ... with points in at least this share of its 1 m bins ...
+WIRE_MAX_ARCH = 1e-4               # ... and does not arch upward (parabola a >= -this) ...
+WIRE_MIN_SPAN_HAG = 4.0            # ... and hangs at least this high (median of its points)
+WIRE_RECRUIT_M = 0.3               # undecided points this close to a kept curve become wire
+WIRE_RECRUIT_MIN_HAG = 1.0
+WIRE_SHELL_IN_M = 0.5              # isolation shell around a fitted wire: from this distance ...
+WIRE_SHELL_OUT_M = 1.5             # ... to this one
+WIRE_MAX_SHELL_RATIO = 5.0         # points in the shell per point on the wire; more = inside vegetation
+WIRE_EXTEND_M = 1.0
+WIRE_WALK_GAP_M = 4.0              # walking a wire along its curve past its fitted ends: max gap ...
+WIRE_WALK_MAX_M = 60.0             # ... and max walk length
+
+# --- towers (wire_engine.detect_towers)
+TOWER_ENABLED = True
+TOWER_CELL_MIN_HAG = 2.0           # tower body cells: undecided, not green, raised at least this much
+TOWER_MIN_H = 8.0                  # a tower reaches at least this high ...
+TOWER_MAX_SIZE_M = 20.0            # ... fits in this square seen from above ...
+TOWER_ATTACH_M = 3.0               # ... and has fitted wire ends within this distance ...
+TOWER_MIN_WIRE_ENDS = 2            # ... at least this many
+TOWER_POINT_MIN_HAG = 0.3
+
+# --- poles (wire_engine.detect_poles)
+POLE_ENABLED = True
+POLE_CELL_MIN_HAG = 0.5
+POLE_MAX_WIDTH_M = 1.5             # a pole fits in this square seen from above ...
+POLE_MIN_H = 4.0                   # ... is at least this tall ...
+POLE_MAX_BASE_H = 1.5              # ... and stands from near the ground (has points below this)

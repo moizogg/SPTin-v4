@@ -83,6 +83,11 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
     with _Timer(ctx, "vegetation_scores"):
         detect_cars(ctx)
         compute_veg_scores(ctx)
+    with _Timer(ctx, "wires"):
+        from sptin_v4.wires.wire_engine import detect_poles, detect_towers, detect_wires
+        detect_wires(ctx)
+        detect_towers(ctx)
+        detect_poles(ctx)
     with _Timer(ctx, "fences"):
         run_fences(ctx)
     with _Timer(ctx, "finalize"):

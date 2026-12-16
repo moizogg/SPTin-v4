@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from sptin_v4 import config as C  # noqa: E402
 
-STAGES = ["ground", "features", "rasters", "voters", "buildings", "vegetation_scores", "fences", "finalize",
+STAGES = ["ground", "features", "rasters", "voters", "buildings", "vegetation_scores", "wires", "fences", "finalize",
           "write", "verify"]
 ALL_VARIANTS = ["orig", "half", "tile", "noisy", "nocolor", "shifted"]
 

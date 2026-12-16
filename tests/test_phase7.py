@@ -96,6 +96,11 @@ def run_phase7(ctx):
     from sptin_v4.vegetation.veg_engine import compute_veg_scores, detect_cars, finalize_vegetation
     detect_cars(ctx)
     compute_veg_scores(ctx)
+    from sptin_v4.wires.wire_engine import detect_poles, detect_towers, detect_wires
+    detect_wires(ctx)
+    detect_towers(ctx)
+    detect_poles(ctx)
+    print("wires:", ctx.reports.get("wires"), "| towers:", ctx.reports.get("towers"), "| poles:", ctx.reports.get("poles"))
     seg = run_fences(ctx)
     finalize_vegetation(ctx)
     from sptin_v4.cleanup import tidy_unclassified
@@ -108,7 +113,7 @@ def run_phase7(ctx):
     print("fence calibration:", ctx.reports.get("fence_calibration"), "| SPT agreement:", ctx.reports.get("spt_agreement"),
           "| continuity joins:", ctx.reports.get("fence_continuity_joins"))
     print("tidy class 1:", ctx.reports.get("tidy_unclassified"))
-    share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 20)}
+    share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 14, 15, 20, 64)}
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if len(seg):
         with __import__("pandas").option_context("display.width", 200):
