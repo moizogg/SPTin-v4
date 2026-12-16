@@ -67,6 +67,7 @@ EXG_REF_GROUND_PCTL = 40.0        # greenness and texture are measured against t
 
 # ---------- rasters ----------
 TOP_LAYER_M = 0.3            # points within this of a cell's highest point are its "top" points
+DSM_HOLE_FILL_M = 0.6             # empty raster cells this close to real points take the nearest surface (not ground)
 STEP_DROP_M = 1.5
 STEP_SEARCH_CELLS = 3
 STEP_SEARCH_M = 0.75              # replaces STEP_SEARCH_CELLS in code (keep the old key, stop using it)

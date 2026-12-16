@@ -80,7 +80,16 @@ def build_rasters(ctx: PipelineContext) -> None:
     )
 
     dsm_raw = grid.rasterize(v_z, v_cell, "max")
-    dsm = np.where(np.isnan(dsm_raw), dtm, dsm_raw).astype(np.float32)
+    # small empty cells (scan stripes, thin files) take the nearest surface value; only larger gaps
+    # (water, outside the scan) drop to the ground. Dropping every empty cell to the ground punched fake
+    # "holes" into roofs that sliced them apart on thin files.
+    hole = np.isnan(dsm_raw)
+    dsm_fill = dsm_raw
+    if hole.any() and (~hole).any():
+        dist, near = distance_transform_edt(hole, return_distances=True, return_indices=True)
+        small = hole & (dist * grid.res <= C.DSM_HOLE_FILL_M)
+        dsm_fill = np.where(small, dsm_raw[tuple(near)], dsm_raw)
+    dsm = np.where(np.isnan(dsm_fill), dtm, dsm_fill).astype(np.float32)
     ndsm = np.maximum(dsm - dtm, np.float32(0.0)).astype(np.float32)
     count = grid.rasterize(np.ones(v_idx.size, dtype=np.float32), v_cell, "count")
 
