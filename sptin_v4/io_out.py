@@ -46,11 +46,48 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
         else:
             raise
     _copy_header_bounds(in_path, tmp)
+    _copy_vlr_bytes(in_path, tmp)
     os.replace(tmp, out_path)
     return out_path
 
 
 _BOUNDS_AT, _BOUNDS_LEN = 179, 48   # LAS public header: max/min X, Y, Z as 6 little-endian doubles (all versions)
+
+
+def _vlr_table(fh) -> list[tuple[int, bytes, int, int]]:
+    """(record start, user_id+record_id key, body start, body length) of every VLR in a LAS/LAZ header."""
+    import struct
+    fh.seek(0)
+    head = fh.read(375)
+    if head[:4] != b"LASF":
+        return []
+    hsize = struct.unpack_from("<H", head, 94)[0]
+    nvlr = struct.unpack_from("<I", head, 100)[0]
+    out, pos = [], hsize
+    for _ in range(nvlr):
+        fh.seek(pos)
+        vh = fh.read(54)
+        if len(vh) < 54:
+            break
+        length = struct.unpack_from("<H", vh, 20)[0]
+        out.append((pos, vh[2:20], pos + 54, length))
+        pos += 54 + length
+    return out
+
+
+def _copy_vlr_bytes(src: str, dst: str) -> None:
+    """laspy may re-encode some VLR bodies (e.g. extra-bytes descriptors) on write. Put the input's own
+    VLR records back, byte for byte, wherever the output holds the same record with the same size at
+    the same place (the LAZ-only laszip VLR comes after them and is left alone)."""
+    with open(src, "rb") as fs, open(dst, "r+b") as fd:
+        a, b = _vlr_table(fs), _vlr_table(fd)
+        for (pa, ka, ba, la), (pb, kb, bb, lb) in zip(a, b):
+            if pa != pb or ka != kb or la != lb:
+                break
+            fs.seek(pa)
+            rec = fs.read(54 + la)
+            fd.seek(pb)
+            fd.write(rec)
 
 
 def _copy_header_bounds(src: str, dst: str) -> None:
@@ -112,6 +149,10 @@ def verify_bit_exact(in_path: str, out_path: str) -> bool:
     va = [_vlr(v) for v in a.vlrs if (v.user_id, v.record_id) not in skip]
     vb = [_vlr(v) for v in b.vlrs if (v.user_id, v.record_id) not in skip]
     checks.append(("VLRs (ids + content)", va == vb))
+    if va != vb:
+        for x, y in zip(va, vb):
+            if x != y:
+                print(f"  VLR differs: {x[0]} {x[1]} ({len(x[2])} vs {len(y[2])} bytes)")
     checks.append(("EVLR count", len(getattr(a, "evlrs", []) or []) == len(getattr(b, "evlrs", []) or [])))
     cls = np.asarray(b.classification)
     checks.append(("classes allowed", bool(np.isin(cls, C.ALLOWED_OUTPUT_CLASSES).all())))
