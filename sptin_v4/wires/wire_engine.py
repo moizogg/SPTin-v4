@@ -44,6 +44,35 @@ def _free_hanging(ctx: PipelineContext, cand: np.ndarray) -> np.ndarray:
     return cand & free_cell[inv]
 
 
+class _CellIndex:
+    """Points sorted by raster cell, to fetch only the points in a span's corridor."""
+
+    def __init__(self, ctx: PipelineContext, sel: np.ndarray):
+        ids = np.flatnonzero(sel)
+        c = ctx.cell[ids]
+        o = np.argsort(c, kind="stable")
+        self.ids, self.c = ids[o], c[o]
+        self.g = ctx.grid
+
+    def corridor(self, origin, sp: dict, half_w: float, ext_lo: float, ext_hi: float) -> np.ndarray:
+        g = self.g
+        step = g.res / 2.0
+        s = np.arange(sp["smin"] - ext_lo, sp["smax"] + ext_hi + step, step)
+        w = np.arange(-half_w, half_w + step, step)
+        u, n2 = sp["u"], np.array([-sp["u"][1], sp["u"][0]])
+        xy = origin[:2] + sp["c"] + s[:, None, None] * u + w[None, :, None] * n2
+        ix = np.floor((xy[..., 0].ravel() - g.x0) / g.res).astype(np.int64)
+        iy = np.floor((xy[..., 1].ravel() - g.y0) / g.res).astype(np.int64)
+        ok = (ix >= 0) & (ix < g.nx) & (iy >= 0) & (iy < g.ny)
+        cells = np.unique(iy[ok] * g.nx + ix[ok])
+        lo = np.searchsorted(self.c, cells, "left")
+        hi = np.searchsorted(self.c, cells, "right")
+        keep = hi > lo
+        if not keep.any():
+            return np.zeros(0, np.int64)
+        return np.concatenate([self.ids[a:b] for a, b in zip(lo[keep], hi[keep])])
+
+
 def _link_by_voxels(P: np.ndarray, size: float) -> np.ndarray:
     """Group points whose cubes of side ``size`` touch (26 neighbours). Much cheaper than linking point
     pairs inside dense crowns; groups are the same for thin line-like sets."""
@@ -191,12 +220,12 @@ def detect_wires(ctx: PipelineContext) -> None:
         spans.extend(sp)
     # isolation: a real wire has (almost) nothing around it; a line found inside a tree crown is
     # surrounded by leaves. Count raised points in a shell around the curve against those on it.
-    near_pool = np.flatnonzero((~ctx.is_ground) & (hag >= C.WIRE_RECRUIT_MIN_HAG))
-    Pn = ctx.xyz[near_pool] - o
+    near_idx = _CellIndex(ctx, (~ctx.is_ground) & (hag >= C.WIRE_RECRUIT_MIN_HAG))
     kept = []
     for sp in spans:
         c, u, (a2, a1, a0) = sp["c"], sp["u"], sp["poly"]
         n2 = np.array([-u[1], u[0]])
+        Pn = ctx.xyz[near_idx.corridor(o, sp, C.WIRE_SHELL_OUT_M + 0.5, 0.0, 0.0)] - o
         s_ = (Pn[:, :2] - c) @ u
         inside = (s_ >= sp["smin"]) & (s_ <= sp["smax"])
         lat = np.abs((Pn[:, :2] - c) @ n2)
@@ -212,13 +241,15 @@ def detect_wires(ctx: PipelineContext) -> None:
     if not spans:
         ctx.reports["wires"] = {"spans": 0, "points": 0, "candidates": n_cand_all}
         return
-    # recruit: every undecided raised point near a kept curve
-    pool = np.flatnonzero((~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.WIRE_RECRUIT_MIN_HAG))
-    Pp = ctx.xyz[pool] - o
+    # recruit: every undecided raised point near a kept curve (only points in the span's corridor)
+    pool_idx = _CellIndex(ctx, (~ctx.is_ground) & (lab == C.CLS_UNDECIDED) & (hag >= C.WIRE_RECRUIT_MIN_HAG))
     wire = np.zeros(ctx.n, bool)
     for sp in spans:
         c, u, (a2, a1, a0) = sp["c"], sp["u"], sp["poly"]
         n2 = np.array([-u[1], u[0]])
+        ext = C.WIRE_WALK_MAX_M + C.WIRE_EXTEND_M
+        pool = pool_idx.corridor(o, sp, C.WIRE_RECRUIT_M + 0.5, ext, ext)
+        Pp = ctx.xyz[pool] - o
         s = (Pp[:, :2] - c) @ u
         on = (np.abs((Pp[:, :2] - c) @ n2) <= C.WIRE_RECRUIT_M) & (np.abs(a2 * s * s + a1 * s + a0 - Pp[:, 2]) <= C.WIRE_RECRUIT_M)
         lo, hi = sp["smin"] - C.WIRE_EXTEND_M, sp["smax"] + C.WIRE_EXTEND_M
