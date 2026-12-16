@@ -301,7 +301,7 @@ def _pdal_cli_ground(ctx, gf_cfg, use_multi_return):
     n = int(ctx.n)
     if n >= 2**32:
         raise RuntimeError("too many points for a uint32 row id")
-    hdr = laspy.LasHeader(point_format=6 if use_multi_return else 0, version="1.4" if use_multi_return else "1.2")
+    hdr = laspy.LasHeader(point_format=6, version="1.4")   # extra bytes are only standard in LAS 1.4
     hdr.offsets = ctx.xyz.min(0)
     hdr.scales = np.array([0.001, 0.001, 0.001])
     hdr.add_extra_dim(laspy.ExtraBytesParams(name="rowid", type=np.uint32))
@@ -313,17 +313,19 @@ def _pdal_cli_ground(ctx, gf_cfg, use_multi_return):
     if use_multi_return:
         las.return_number = np.clip(ctx.return_number, 1, 15).astype(np.uint8)
         las.number_of_returns = np.clip(ctx.number_of_returns, 1, 15).astype(np.uint8)
+    else:
+        las.return_number = np.ones(n, np.uint8)
+        las.number_of_returns = np.ones(n, np.uint8)
     las.write(src)
     del las
 
     def run(stage: dict, tag: str) -> np.ndarray:
         out = os.path.join(scratch, f"ground_{tag}.las")
-        pipe = {"pipeline": [{"type": "readers.las", "filename": src},
+        pipe = {"pipeline": [{"type": "readers.las", "filename": src, "extra_dims": "rowid=uint32"},
                              {"type": "filters.assign", "value": "Classification = 1"},
                              stage,
                              {"type": "writers.las", "filename": out, "extra_dims": "rowid=uint32",
-                              "minor_version": 4 if use_multi_return else 2,
-                              "dataformat_id": 6 if use_multi_return else 0}]}
+                              "minor_version": 4, "dataformat_id": 6}]}
         pj = os.path.join(scratch, f"ground_{tag}.json")
         with open(pj, "w") as fh:
             json.dump(pipe, fh)
