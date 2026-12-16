@@ -117,6 +117,7 @@ CAND_SPLIT_JUMP_M = 1.0
 CAND_SMOOTH_MAX_ROUGH = {"airborne_lidar": 0.08, "uav_photogrammetry": 0.06}
 CAND_ROUGH_REF_VOXEL_M = {"airborne_lidar": 0.15, "uav_photogrammetry": 0.27}   # roughness voxel the limits were tuned at
 CAND_INTERIOR_ERODE_CELLS = 4
+PEN_SMALL_ABSTAIN = True          # penetration abstains on objects with no interior 1 m inside the outline
 CAND_INTERIOR_ERODE_M = 1.0       # replaces CAND_INTERIOR_ERODE_CELLS in later phases
 CAND_GROW_M = 0.5                 # used in Phase 4: candidates are grown back to the walls after seeding
 
@@ -233,6 +234,10 @@ PT_GEOM = {
     "patch_r_m": {"airborne_lidar": 0.75, "uav_photogrammetry": 1.0},
     "patch_tol_m": {"airborne_lidar": 0.10, "uav_photogrammetry": 0.15},
     "patch_min_inlier": 0.8,
+    # multi-scale: also ~2.5 m patches with a looser tolerance; flatness = the better of the two scales
+    "multiscale": True,
+    "patch_large_r_m": 1.25, "patch_large_query_spacing_m": 0.5,
+    "patch_large_tol_m": {"airborne_lidar": 0.18, "uav_photogrammetry": 0.22},
     "patch_query_spacing_m": 0.25,
     "min_patches": 8,
     "disp_r_m": {"airborne_lidar": 1.5, "uav_photogrammetry": 2.0},

@@ -129,7 +129,9 @@ def find_candidates(ctx: PipelineContext) -> pd.DataFrame:
     inner1 = ndimage.binary_erosion(lab_mask, iterations=1) & lab_mask
     pen_int = nanmean_by_label(np.where(interior, pen, np.nan), labels, idx)
     pen_in1 = nanmean_by_label(np.where(inner1, pen, np.nan), labels, idx)
-    pen_val = np.where(np.isfinite(pen_int), pen_int, pen_in1)
+    # objects too small to have an interior: their rim is all wall/eave drop, which looks like a tree's
+    # see-through; abstain instead of measuring the rim (PEN_SMALL_ABSTAIN)
+    pen_val = pen_int if C.PEN_SMALL_ABSTAIN else np.where(np.isfinite(pen_int), pen_int, pen_in1)
 
     # perimeter = cells whose 4-neighbour has another label
     lp = np.pad(labels, 1, mode="constant")

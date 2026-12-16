@@ -159,6 +159,24 @@ def point_geometry_by_candidate(ctx: PipelineContext, n_cand: int) -> pd.DataFra
     pf = np.bincount(qid[ok], weights=flat_pt, minlength=n_cand + 1) / np.maximum(cnt, 1)
     out["pt_n_top"] = np.bincount(tid, minlength=n_cand + 1)[1:]
     out["pt_planar_frac"] = np.where(cnt[1:] >= G["min_patches"], pf[1:], np.nan)
+    if G.get("multiscale", False):
+        # the same test on ~2.5 m patches with a looser tolerance: corrugated sheets, tiles and rubble are
+        # rough at 0.75-1 m but one plane at 2.5 m; rounded crowns and bushes stay curved at 2.5 m.
+        # A roof needs to be flat at one of the two scales.
+        prl = float(G["patch_large_r_m"])
+        kkl = int(np.clip(density * np.pi * prl * prl * 1.5, 60, 400))
+        stepl = max(1, int(round(density * G["patch_large_query_spacing_m"] ** 2)))
+        ql = t_idx[::stepl]
+        qidl = pid[ql]
+        inll = patch_inlier_ratio(pts_all, xyz[ql], kkl, prl, float(G["patch_large_tol_m"][mod]))
+        okl = np.isfinite(inll)
+        cntl = np.bincount(qidl[okl], minlength=n_cand + 1)
+        pfl = np.bincount(qidl[okl], weights=(inll[okl] >= G["patch_min_inlier"]).astype(np.float64),
+                          minlength=n_cand + 1) / np.maximum(cntl, 1)
+        large = np.where(cntl[1:] >= G["min_patches"], pfl[1:], np.nan)
+        out["pt_planar_frac_small"] = out["pt_planar_frac"]
+        out["pt_planar_frac_large"] = large
+        out["pt_planar_frac"] = np.fmax(out["pt_planar_frac"].to_numpy(np.float64), large)
 
     # --- normal dispersion: angle to the mean normal of the ~r_disp neighbourhood (same candidate)
     okn = np.isfinite(nrm[:, 0])
