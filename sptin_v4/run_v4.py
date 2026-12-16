@@ -87,6 +87,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         run_fences(ctx)
     with _Timer(ctx, "finalize"):
         finalize_vegetation(ctx)
+        from sptin_v4.cleanup import tidy_unclassified
+        tidy_unclassified(ctx)
         cls = assemble(ctx)
     if C.WRITE_DEBUG_PNGS:
         try:

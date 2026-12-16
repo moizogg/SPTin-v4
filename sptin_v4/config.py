@@ -492,3 +492,14 @@ SAM3_OVERLAP_PX = 128
 SAM3_PROMPTS_BUILDING = ("building", "roof")
 SAM3_PROMPTS_VEG = ("tree", "bush", "hedge", "grass")
 SAM3_PROMPTS_CAR = ("car", "truck")
+
+# --- tidy class 1 after vegetation (sptin_v4/cleanup.py)
+TIDY_ENABLED = True
+TIDY_TOUCH_M = 0.9                 # "touching a building" distance
+TIDY_SCRAP_MAX_AREA_M2 = 10.0      # scraps: smaller than this, touching a building ...
+TIDY_SCRAP_ABOVE_ROOF_M = 0.3      # ... and not taller than the roof next to them -> building
+TIDY_BLOCK_MIN_AREA_M2 = 10.0      # blocks: standalone, at least this big ...
+TIDY_BLOCK_DISK_M = 2.0            # ... wide enough to hold a roof ...
+TIDY_BLOCK_MIN_H = 1.5             # ... at least this high ...
+TIDY_BLOCK_MAX_H = 8.0
+TIDY_BLOCK_MAX_TOP_RANGE_M = 0.5   # ... with a flat top (p90 - median of the top; edges smear lower) -> building

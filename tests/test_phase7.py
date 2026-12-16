@@ -98,6 +98,8 @@ def run_phase7(ctx):
     compute_veg_scores(ctx)
     seg = run_fences(ctx)
     finalize_vegetation(ctx)
+    from sptin_v4.cleanup import tidy_unclassified
+    tidy_unclassified(ctx)
     lab = ctx.labels.copy()
     lab[ctx.is_ground] = C.CLS_GROUND
     assert int((lab == 0).sum()) == 0, "points still undecided"
@@ -105,6 +107,7 @@ def run_phase7(ctx):
     print("wall-seed rules, share of raised cells passing:", ctx.reports.get("fence_seed_pass"))
     print("fence calibration:", ctx.reports.get("fence_calibration"), "| SPT agreement:", ctx.reports.get("spt_agreement"),
           "| continuity joins:", ctx.reports.get("fence_continuity_joins"))
+    print("tidy class 1:", ctx.reports.get("tidy_unclassified"))
     share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 20)}
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if len(seg):
