@@ -40,25 +40,59 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
 
 
 def verify_bit_exact(in_path: str, out_path: str) -> bool:
-    """Check that only ``classification`` differs between input and output. Prints PASS/FAIL lines."""
+    """Check that only ``classification`` differs between input and output. Prints PASS/FAIL lines.
+
+    Strict: the output's raw point records must equal the input's records with only the
+    classification replaced, byte for byte (flags sharing the byte, extra bytes, padding included).
+    """
     import laspy
 
     a, b = laspy.read(in_path), laspy.read(out_path)
     checks: list[tuple[str, bool]] = []
+    info: list[tuple[str, bool]] = []
+    ha, hb = a.header, b.header
     checks.append(("point format", a.point_format.id == b.point_format.id))
+    checks.append(("LAS version", str(ha.version) == str(hb.version)))
     checks.append(("point count", len(a.points) == len(b.points)))
+    checks.append(("scales", np.array_equal(ha.scales, hb.scales)))
+    checks.append(("offsets", np.array_equal(ha.offsets, hb.offsets)))
+    checks.append(("bounds", np.array_equal(ha.mins, hb.mins) and np.array_equal(ha.maxs, hb.maxs)))
+    checks.append(("points by return", np.array_equal(np.asarray(ha.number_of_points_by_return),
+                                                      np.asarray(hb.number_of_points_by_return))))
     same_n = len(a.points) == len(b.points)
     for name in a.point_format.dimension_names:
         if name == "classification":
             continue
         ok = same_n and np.array_equal(np.asarray(a[name]), np.asarray(b[name]))
         checks.append((f"field {name}", bool(ok)))
-    va = [(v.user_id, v.record_id) for v in a.vlrs]
-    vb = [(v.user_id, v.record_id) for v in b.vlrs]
-    checks.append(("VLR ids", va == vb))
+    if same_n:
+        expect = laspy.read(in_path)
+        expect.classification = np.asarray(b.classification)
+        checks.append(("raw point bytes (only classification differs)",
+                       expect.points.array.tobytes() == b.points.array.tobytes()))
+    def _vlr(v):
+        try:
+            data = bytes(v.record_data_bytes())
+        except Exception:  # noqa: BLE001
+            data = bytes(getattr(v, "record_data", b"") or b"")
+        return (v.user_id, v.record_id, data)
+
+    # LAZ files carry a laszip VLR that plain .las files do not: compare everything else
+    skip = {("laszip encoded", 22204)}
+    va = [_vlr(v) for v in a.vlrs if (v.user_id, v.record_id) not in skip]
+    vb = [_vlr(v) for v in b.vlrs if (v.user_id, v.record_id) not in skip]
+    checks.append(("VLRs (ids + content)", va == vb))
     checks.append(("EVLR count", len(getattr(a, "evlrs", []) or []) == len(getattr(b, "evlrs", []) or [])))
     cls = np.asarray(b.classification)
     checks.append(("classes allowed", bool(np.isin(cls, C.ALLOWED_OUTPUT_CLASSES).all())))
+    info.append(("GUID", str(getattr(ha, "uuid", "")) == str(getattr(hb, "uuid", ""))))
+    info.append(("system id", getattr(ha, "system_identifier", "") == getattr(hb, "system_identifier", "")))
+    info.append(("generating software", getattr(ha, "generating_software", "") == getattr(hb, "generating_software", "")))
+    info.append(("creation date", getattr(ha, "creation_date", None) == getattr(hb, "creation_date", None)))
     for name, ok in checks:
         print(f"  {'PASS' if ok else 'FAIL'}  {name}")
+    for name, ok in info:
+        print(f"  {'same' if ok else 'changed (info only)'}  {name}")
+    u, n = np.unique(cls, return_counts=True)
+    print("  classes written: " + "  ".join(f"{int(c)}:{k / len(cls):.1%}" for c, k in zip(u, n)))
     return all(ok for _, ok in checks)
