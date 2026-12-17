@@ -172,6 +172,11 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "sam3_car": tgt(sam3_car),
         "dales_struct": tgt(struct),
         "paint": tgt(paint),
+        # DeepForest: inside a detected crown box = plant evidence; outside a box it abstains (a missed
+        # tree is common, so "no box" says nothing)
+        "deepforest": tgt(np.where(P["deepforest_tree"] >= C.DEEPFOREST_MIN_SCORE,
+                                   ramp(P["deepforest_tree"], C.DEEPFOREST_RAMP), np.nan).astype(np.float32))
+        if "deepforest_tree" in P else None,
     }
     total, contrib = fuse(scores, weights_for(C.VEG_WEIGHTS, mod), C.VEG_PRIOR)
     if C.VEG_KEEP_CONTRIB:

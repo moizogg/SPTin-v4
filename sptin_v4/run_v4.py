@@ -81,6 +81,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         ctx.reports["map_ok"] = _safe(ctx, "map", build_map_rasters)
         ctx.reports["dales_ok"] = _safe(ctx, "dales", run_dales)
         ctx.reports["flair_ok"] = _safe(ctx, "flair", run_flair)
+        from sptin_v4.voters.experts import run_deepforest
+        ctx.reports["deepforest_ok"] = _safe(ctx, "deepforest", run_deepforest)
         if C.SAM3_ENABLED:
             from sptin_v4.voters.sam3_voter import run_sam3  # Phase 9 (optional)
             ctx.reports["sam3_ok"] = _safe(ctx, "sam3", run_sam3)

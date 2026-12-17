@@ -122,3 +122,22 @@ def run_flair(ctx: PipelineContext) -> bool:
     ctx.reports["flair_status"] = f"ok ({os.path.basename(path)})"
     logger.info("FLAIR voter: %s", ctx.reports["flair_status"])
     return True
+
+
+def run_deepforest(ctx: PipelineContext) -> bool:
+    """Load cached DeepForest crown scores (tools/run_deepforest.py) into ctx.probs["deepforest_tree"]."""
+    if not C.DEEPFOREST_ENABLED:
+        return False
+    path = find_expert_file(ctx, "deepforest", C.DEEPFOREST_PROBS_PATH)
+    if path is None:
+        ctx.reports["deepforest_status"] = "no cached DeepForest crowns found"
+        logger.info("DeepForest voter abstains: %s", ctx.reports["deepforest_status"])
+        return False
+    p = _load(ctx, path, 1)
+    if p is None:
+        ctx.reports["deepforest_status"] = f"wrong shape: {path}"
+        return False
+    ctx.probs["deepforest_tree"] = np.clip(p[:, 0], 0.0, 1.0)
+    ctx.reports["deepforest_status"] = f"ok ({os.path.basename(path)}, {np.mean(p[:, 0] > 0):.1%} of points in a crown)"
+    logger.info("DeepForest voter: %s", ctx.reports["deepforest_status"])
+    return True

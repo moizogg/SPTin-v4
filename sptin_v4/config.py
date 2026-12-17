@@ -307,6 +307,7 @@ VEG_WEIGHTS = {
     "texture":      {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},
     "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},
     "paint":        {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},   # SPT pole/wire: pylons, masts are not plants
+    "deepforest":   {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},   # DeepForest crown boxes (positive only)
 }
 # Building vs vegetation referee (sptin_v4/referee.py): both engines judge every accepted building
 REFEREE = {
@@ -321,6 +322,11 @@ REFEREE = {
     "conflict_bld_min": 2.0,
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
 }
+# DeepForest crowns (tools/run_deepforest.py -> <stem>_deepforest_probs_f16.npy): positive-only plant vote
+DEEPFOREST_ENABLED = True
+DEEPFOREST_PROBS_PATH = None
+DEEPFOREST_MIN_SCORE = 0.3          # crown boxes below this score abstain
+DEEPFOREST_RAMP = (0.3, 0.7, 0.5, 2.0)   # crown score 0.3 -> +0.5 ... 0.7+ -> +2.0
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
 # Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)
 PAINT_MIN_SAT = 0.65
