@@ -122,6 +122,9 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
     mod = ctx.modality
     n = ctx.n
     t = (~ctx.is_ground) & (ctx.labels == 0)
+    if C.REFEREE["enabled"]:
+        # independent opinion: score accepted building points too, so the referee can compare
+        t |= (~ctx.is_ground) & (ctx.labels == C.CLS_BUILDING)
     f, P, R = ctx.feats, ctx.probs, ctx.rasters
     VR = C.VEG_RAMPS
 

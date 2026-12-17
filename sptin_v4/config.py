@@ -308,6 +308,15 @@ VEG_WEIGHTS = {
     "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},
     "paint":        {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},   # SPT pole/wire: pylons, masts are not plants
 }
+# Building vs vegetation referee (sptin_v4/referee.py): both engines judge every accepted building
+REFEREE = {
+    "enabled": True,
+    "min_hag": 1.0, "min_points": 30,
+    "veg_min": 1.0,             # an object's median plant score must reach this to be released ...
+    "margin": 0.5,              # ... and beat its building score by this much
+    "conflict_bld_min": 2.0,    # strong building with many strongly plant-like points: crown over roof
+    "point_veg_min": 2.5, "conflict_min_share": 0.15,
+}
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
 # Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)
 PAINT_MIN_SAT = 0.65
