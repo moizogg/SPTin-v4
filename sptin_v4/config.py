@@ -314,7 +314,11 @@ REFEREE = {
     "min_hag": 1.0, "min_points": 30,
     "veg_min": 1.0,             # an object's median plant score must reach this to be released ...
     "margin": 0.5,              # ... and beat its building score by this much
-    "conflict_bld_min": 2.0,    # strong building with many strongly plant-like points: crown over roof
+    # strong building with many strongly plant-like points: release those points. OFF: it ignores the roof
+    # surface and punched holes in real roofs (Ouistreham: 8 roofs, 7969 points); crowns over roofs are
+    # already handled by the roof-surface test in building/edge_refine.py
+    "conflict_release": False,
+    "conflict_bld_min": 2.0,
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
 }
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)

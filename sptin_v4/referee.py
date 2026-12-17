@@ -84,7 +84,8 @@ def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
             rep["released_objects"] += 1
             rep["released_points"] += int(idx.size)
             why = "released (plant evidence beats building evidence)"
-        elif b >= R["conflict_bld_min"] and (sv[s:e] >= R["point_veg_min"]).mean() >= R["conflict_min_share"]:
+        elif R["conflict_release"] and b >= R["conflict_bld_min"] \
+                and (sv[s:e] >= R["point_veg_min"]).mean() >= R["conflict_min_share"]:
             # crown over a roof: release only strongly plant-like points (green when colour exists)
             pv = sv[s:e] >= R["point_veg_min"]
             if ctx.rgb is not None:
