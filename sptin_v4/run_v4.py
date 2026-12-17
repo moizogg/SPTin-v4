@@ -104,6 +104,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         from sptin_v4.cleanup import tidy_unclassified
         tidy_unclassified(ctx)
         cls = assemble(ctx)
+        from sptin_v4.vegetation.crown_check import crown_fill
+        cls = crown_fill(ctx, cls)
     if C.WRITE_DEBUG_PNGS:
         try:
             candidates_overlay(ctx, cands, os.path.join(ctx.out_dir, "buildings_overlay.png"))

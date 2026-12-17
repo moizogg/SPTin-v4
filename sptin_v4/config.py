@@ -331,6 +331,17 @@ REFEREE = {
     "region_max_nz": 0.90,      # crown-shape patches: dome-like tilt (rooftop equipment ~0.95, crowns 0.77-0.86)
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
 }
+# Colour-free crown check after the classes are assembled (sptin_v4/vegetation/crown_check.py). Only for clouds
+# without laser echoes (drone photogrammetry): there SPT calls most crowns building and colour misses dull or
+# red crowns. Crown fill = tree_referee_v2 (strict seed gate, roof-underneath test, grey fill near seeds),
+# its vegetation->building step off. Spot fill = small building patches ringed by vegetation become vegetation.
+CROWN_CHECK = {
+    "enabled": True,
+    "with_echoes": False,      # lidar: off (adds little; its facet step turned hedge tops into building)
+    "tile_m": 200.0, "halo_m": 30.0,
+    "params": {},              # overrides for tree_referee_v2 DEFAULTS
+    "spot_fill": True, "spot_max_m2": 10.0, "spot_ring_veg": 0.8, "spot_ring_m": 1.0, "spot_cell": 0.5,
+}
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
 # Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)
 PAINT_MIN_SAT = 0.65
