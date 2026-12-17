@@ -125,6 +125,7 @@ def main() -> None:
     ap.add_argument("--spt", action="store_true", help="first compute SPT (DALES) probabilities on the GPU if not cached")
     ap.add_argument("--spt-python", default="/content/spt_env/bin/python")
     ap.add_argument("--beat", type=float, default=10.0, help="seconds between status lines")
+    ap.add_argument("--spt-only", action="store_true", help="only compute (and cache) the SPT probabilities, then stop")
     a = ap.parse_args()
 
     stem = Path(a.las).stem
@@ -186,6 +187,11 @@ def main() -> None:
                 if rc != 0:
                     print(f"   {title} failed (exit {rc}); continuing without SPT")
                     break
+
+    if a.spt_only:
+        log.close()
+        print(f"SPT step finished in {_fmt(time.time() - t0)}")
+        return
 
     # ---- classification, with a live status line
     modality = {"m": None}

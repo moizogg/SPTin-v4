@@ -5,7 +5,8 @@
 1. Plan: a 10 m point-count map of the file picks the largest square tiles whose points, overlap
    included, stay under --max-tile-mpts (default: what fits in RAM, capped at 45 M).
 2. Cut: one streaming pass writes each tile plus a --halo metre overlap on every side.
-3. Classify: every tile runs through tools.classify (SPT + full pipeline, live status), one after another.
+3. Classify: the GPU runs SPT tile after tile while --jobs tiles (default 2) are classified on the CPU at
+   the same time, each with its share of the cores; every line is tagged with its tile.
 4. Merge: every point takes the class from the tile whose CORE holds it (the overlap is only context,
    so roofs and crowns on a tile edge are seen whole), written into a copy of the original file:
    same points, same order, only the classification changed (bit-exact check at the end).
@@ -154,6 +155,64 @@ def merge(src: str, p: dict, results: dict, out_path: str):
     return out_path, ok, cls
 
 
+def _stream(cmd, tag, env):
+    """Run a child, print its lines with a tile tag; return the exit code."""
+    pr = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, bufsize=1)
+    for ln in pr.stdout:
+        ln = ln.rstrip()
+        if ln:
+            print(f"[{tag}] {ln}", flush=True)
+    return pr.wait()
+
+
+def run_tiles(tiles, spt: bool, jobs: int, t0: float) -> dict:
+    """SPT for tile after tile on the GPU (one thread) while up to `jobs` tiles are classified on the CPU."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    ready = {t: threading.Event() for t, _, _ in tiles}
+    spt_failed = set()
+    base = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
+    cpu_env = dict(base, SPTIN_WORKERS=str(max(1, (os.cpu_count() or 2) // max(1, jobs))))
+    total = sum(c for _, _, c in tiles)
+    lock = threading.Lock()
+    prog = {"pts": 0, "n": 0}
+
+    def gpu():
+        for t, path, _ in tiles:
+            rc = _stream([sys.executable, "-m", "tools.classify", path, "--spt", "--spt-only", "--copy-to", ""],
+                         f"SPT {t[0]},{t[1]}", base)
+            if rc != 0:
+                spt_failed.add(t)
+            ready[t].set()
+
+    if spt:
+        threading.Thread(target=gpu, daemon=True).start()
+    else:
+        for e in ready.values():
+            e.set()
+
+    def cpu(item):
+        t, path, cnt = item
+        ready[t].wait()
+        tag = f"tile {t[0]},{t[1]}"
+        rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", ""], tag, cpu_env)
+        summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
+        if rc != 0 or not os.path.exists(summ):
+            raise RuntimeError(f"tile {t} failed (exit {rc})")
+        with lock:
+            prog["pts"] += cnt
+            prog["n"] += 1
+            el = time.time() - t0
+            left = el / prog["pts"] * (total - prog["pts"])
+            print(f"\n########## tiles done {prog['n']}/{len(tiles)} | {_fmt(el)} so far | about {_fmt(left)} left"
+                  f"{' (SPT failed for this tile, classified without it)' if t in spt_failed else ''} ##########\n", flush=True)
+        return t, json.load(open(summ))["output"]
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        return dict(ex.map(cpu, tiles))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("las")
@@ -162,12 +221,16 @@ def main() -> None:
     ap.add_argument("--halo", type=float, default=40.0, help="overlap on every side of a tile (m)")
     ap.add_argument("--max-tile-mpts", type=float, default=0, help="points per tile incl. overlap (M); 0 = from RAM")
     ap.add_argument("--keep-tiles", action="store_true")
+    ap.add_argument("--jobs", type=int, default=2, help="tiles classified on the CPU at the same time")
     a = ap.parse_args()
     t0 = time.time()
     stem = Path(a.las).stem
     avail = _avail_gb()
-    cap_m = a.max_tile_mpts or max(10.0, min(45.0, 0.6 * avail / 0.3 if avail == avail else 30.0))
-    print(f"{stem}: tiled run | RAM free {avail:.0f} GB -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
+    # tiles in memory at once: the CPU jobs, plus one in the SPT step; ~0.3 GB per million points each
+    at_once = a.jobs + (1 if a.spt else 0)
+    cap_m = a.max_tile_mpts or max(8.0, min(45.0, 0.75 * avail / 0.3 / at_once if avail == avail else 20.0))
+    print(f"{stem}: tiled run | {os.cpu_count()} cores, RAM free {avail:.0f} GB | {a.jobs} tiles on the CPU at once"
+          f"{' + SPT on the GPU alongside' if a.spt else ''} -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
 
     p = plan(a.las, a.halo, int(cap_m * 1e6))
     print(f"   {p['n']:,} points -> {p['nx']} x {p['ny']} tiles of {p['size']:.0f} m "
@@ -176,21 +239,7 @@ def main() -> None:
     tiles = cut(a.las, p, a.halo, tdir, stem)
     print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far")
 
-    results = {}
-    done_pts, t_cls = 0, time.time()
-    total = sum(c for _, _, c in tiles)
-    for k, (t, path, cnt) in enumerate(tiles, 1):
-        eta = ""
-        if done_pts:
-            eta = f" | about {_fmt((time.time() - t_cls) / done_pts * (total - done_pts))} left for the tiles"
-        print(f"\n########## tile {k}/{len(tiles)} ({t[0]},{t[1]}): {cnt / 1e6:.1f} M points{eta} ##########", flush=True)
-        cmd = [sys.executable, "-m", "tools.classify", path, "--copy-to", ""] + (["--spt"] if a.spt else [])
-        rc = subprocess.call(cmd, cwd=str(ROOT))
-        summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
-        if rc != 0 or not os.path.exists(summ):
-            raise SystemExit(f"tile {t} failed (exit {rc})")
-        results[t] = json.load(open(summ))["output"]
-        done_pts += cnt
+    results = run_tiles(tiles, a.spt, a.jobs, t0)
 
     print(f"\n########## merging {len(results)} tiles ##########", flush=True)
     ext = os.path.splitext(a.las)[1].lower() or ".laz"
