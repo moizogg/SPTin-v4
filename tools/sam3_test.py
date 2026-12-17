@@ -29,7 +29,7 @@ import numpy as np
 from scipy import ndimage
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HAG_MIN = {"building": 1.0, "roof": 1.0, "rooftop": 1.0, "house": 1.0, "tree": 0.5, "trees": 0.5,
+HAG_MIN = {"building": 1.0, "roof": 1.0, "rooftop": 1.0, "house": 1.0, "flat roof": 1.0, "tree": 0.5, "trees": 0.5,
            "vegetation": 0.3, "bush": 0.3}
 
 
@@ -80,10 +80,20 @@ def terrain_hag(xyz: np.ndarray, is_ground: np.ndarray, cell: float = 1.0) -> np
 # ---------------------------------------------------------------- SAM 3
 
 class Sam3:
-    def __init__(self):
+    def __init__(self, conf: float = 0.1):
         from sam3.model.sam3_image_processor import Sam3Processor
         from sam3.model_builder import build_sam3_image_model
-        self.proc = Sam3Processor(build_sam3_image_model())
+        model = build_sam3_image_model()
+        # the processor drops detections below its own confidence threshold (0.5 by default); aerial top
+        # views score lower than everyday photos, so let weaker detections through and filter later
+        try:
+            self.proc = Sam3Processor(model, confidence_threshold=conf)
+        except TypeError:
+            self.proc = Sam3Processor(model)
+        for attr in ("confidence_threshold", "conf_threshold", "score_threshold"):
+            if hasattr(self.proc, attr):
+                setattr(self.proc, attr, conf)
+                print(f"SAM 3 processor {attr} = {conf}")
 
     def segment(self, tile: np.ndarray, prompts):
         """-> {prompt: (n, h, w) bool masks, (n,) scores}"""
@@ -127,7 +137,9 @@ def run_tiles(img: np.ndarray, model, prompts, tile: int, overlap: int, log=prin
                     view = score[p][r:r + h, c:c + w]
                     np.maximum(view, np.where(mi, si, 0.0).astype(np.float32), out=view)
             el = time.time() - t0
-            log(f"  tile {k}/{n}: " + ", ".join(f"{p} {len(res[p][0])}" for p in prompts)
+            log(f"  tile {k}/{n}: " + ", ".join(
+                f"{p} {len(res[p][0])}" + (f" (scores {np.round(np.sort(res[p][1])[::-1][:6], 2).tolist()})" if len(res[p][1]) else "")
+                for p in prompts)
                 + f" | {el:.0f}s, ~{el / k * (n - k):.0f}s left")
     return score
 
@@ -184,6 +196,7 @@ def main(argv=None):
     ap.add_argument("--overlap", type=int, default=160)
     ap.add_argument("--score", type=float, default=0.4, help="min SAM score to count a mask")
     ap.add_argument("--prompts", nargs="+", default=["building", "tree"])
+    ap.add_argument("--sam-conf", type=float, default=0.1, help="SAM 3 processor confidence threshold")
     a = ap.parse_args(argv)
     import laspy
 
@@ -204,13 +217,13 @@ def main(argv=None):
     print(f"orthophoto {W} x {H} px ({W * a.res:.0f} x {H * a.res:.0f} m) | {time.time() - t0:.0f}s")
 
     print("loading SAM 3 ...")
-    model = Sam3()
+    model = Sam3(a.sam_conf)
     score = run_tiles(img, model, a.prompts, a.tile, a.overlap)
 
     flat = {p: score[p].ravel()[pix] for p in a.prompts}
     scores_pts = np.stack([np.where(hag >= HAG_MIN.get(p, 1.0), flat[p], 0.0) for p in a.prompts], 1).astype(np.float16)
     np.save(os.path.join(a.out, "sam3_scores_f16.npy"), scores_pts)
-    bp = [i for i, p in enumerate(a.prompts) if p in ("building", "roof", "rooftop", "house")]
+    bp = [i for i, p in enumerate(a.prompts) if p in ("building", "roof", "rooftop", "house", "flat roof")]
     tp = [i for i, p in enumerate(a.prompts) if p in ("tree", "trees", "vegetation", "bush")]
     sam_b = (scores_pts[:, bp].max(1) >= a.score) if bp else np.zeros(len(xyz), bool)
     sam_t = (scores_pts[:, tp].max(1) >= a.score) if tp else np.zeros(len(xyz), bool)
