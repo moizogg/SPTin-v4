@@ -57,7 +57,7 @@ import re as _re
 import threading as _th
 
 OV = {"phase": "planning", "t0": time.time(), "n": 0, "read": 0, "cut": 0, "halo_n": 0, "jobs": 2, "spt": True,
-      "tiles": {}, "spt_time": 0.0, "spt_pts": 0.0, "cpu_t0": None, "cpu_pts0": 0.0, "merge_t0": None,
+      "tiles": {}, "spt_rows": [], "cpu_rows": [], "merge_t0": None,
       "phase_t0": time.time()}
 RATE = {"read": 2.5e6, "cut": 1.2e6, "spt": 6.5e4, "cpu": 1.6e5, "merge": 1.0e6}   # points per second
 _PCT = _re.compile(r"\]\s*(\d+)%\s*\|")
@@ -73,35 +73,52 @@ def _ram_used_gb():
         return float("nan"), float("nan")
 
 
+def _fit(rows, o_default, r_default):
+    """Per-tile time = overhead + points / rate, fitted from finished tiles (rows of (points, seconds))."""
+    o = o_default
+    if len(rows) >= 2:
+        o = max(2.0, min(o_default * 2, min(sec for _, sec in rows)))
+    pts = sum(c for c, _ in rows)
+    if pts < 3e6:
+        return o, r_default
+    work = sum(max(sec - o, 0.5) for _, sec in rows)
+    return o, pts / max(work, 1.0)
+
+
 def _eta():
     n = max(OV["n"], 1)
     now = time.time()
     el_phase = now - OV["phase_t0"]
     T = OV["tiles"]
     hn = OV["halo_n"] or 1.15 * n
-    r_cpu = RATE["cpu"]
-    cpu_done = sum(v["cnt"] * v["cpu"] for v in T.values())
-    if OV["cpu_t0"] and cpu_done - OV["cpu_pts0"] > 2e6:
-        r_cpu = (cpu_done - OV["cpu_pts0"]) / max(now - OV["cpu_t0"], 1)
-    r_spt = OV["spt_pts"] / OV["spt_time"] if OV["spt_time"] > 30 else RATE["spt"]
-    one_tile = (max((v["cnt"] for v in T.values()), default=hn / 6)) / max(r_cpu / max(OV["jobs"], 1), 1)
+    jobs = max(OV["jobs"], 1)
+    o_spt, r_spt = _fit(OV["spt_rows"], 14.0, RATE["spt"])
+    o_cpu, r_cpu = _fit(OV["cpu_rows"], 5.0, RATE["cpu"] / jobs)       # one job's speed
     merge = n / RATE["merge"]
-    if OV["phase"] == "planning":
-        r = OV["read"] / el_phase if OV["read"] > 5e6 else RATE["read"]
-        rest = (n - OV["read"]) / r + hn / RATE["cut"]
-        tiles = max(hn / r_cpu, (hn / r_spt if OV["spt"] else 0) + one_tile)
-        return rest + tiles + merge, OV["read"] / n * 0.05
-    if OV["phase"] == "cutting":
-        r = OV["cut"] / el_phase if OV["cut"] > 5e6 else RATE["cut"] / 1.15
-        rest = (n - OV["cut"]) / r
-        tiles = max(hn / r_cpu, (hn / r_spt if OV["spt"] else 0) + one_tile)
-        return rest + tiles + merge, 0.05 + OV["cut"] / n * 0.1
+    ntiles = len(T) or max(1, int(hn / 4e7))
+    if OV["phase"] in ("planning", "cutting"):
+        if OV["phase"] == "planning":
+            r = OV["read"] / el_phase if OV["read"] > 5e6 else RATE["read"]
+            rest = (n - OV["read"]) / r + hn / RATE["cut"]
+            frac = OV["read"] / n * 0.05
+        else:
+            r = OV["cut"] / el_phase if OV["cut"] > 5e6 else RATE["cut"] / 1.15
+            rest = (n - OV["cut"]) / r
+            frac = 0.05 + OV["cut"] / n * 0.1
+        spt_all = (ntiles * o_spt + hn / r_spt) if OV["spt"] else 0.0
+        cpu_all = (ntiles * o_cpu + hn / r_cpu) / jobs
+        return rest + max(spt_all, cpu_all) + merge, frac
     if OV["phase"] == "tiles":
-        rem_cpu = sum(v["cnt"] * (1 - v["cpu"]) for v in T.values()) / r_cpu
-        rem_spt = sum(v["cnt"] * (1 - v["sptf"]) for v in T.values()) / r_spt if OV["spt"] else 0.0
-        rem = max(rem_cpu, rem_spt + (one_tile if rem_spt > 0 else 0)) + merge
-        frac = 0.15 + 0.75 * (cpu_done / max(sum(v["cnt"] for v in T.values()), 1))
-        return rem, frac
+        rem_spt = sum(o_spt * (1 - v["sptf"]) + v["cnt"] * (1 - v["sptf"]) / r_spt
+                      for v in T.values() if v["sptf"] < 1) if OV["spt"] else 0.0
+        rem_cpu_all = sum(o_cpu * (1 - v["cpu"]) + v["cnt"] * (1 - v["cpu"]) / r_cpu
+                          for v in T.values() if v["cpu"] < 1)
+        last = [v for v in T.values() if v["sptf"] < 1]
+        tail = (o_cpu + max(v["cnt"] for v in last) / r_cpu) if last else 0.0
+        rem = max(rem_cpu_all / jobs, rem_spt + tail) + merge
+        tot_work = sum(o_cpu + v["cnt"] / r_cpu for v in T.values())
+        done_work = sum((o_cpu + v["cnt"] / r_cpu) * v["cpu"] for v in T.values())
+        return rem, 0.15 + 0.75 * done_work / max(tot_work, 1e-6)
     if OV["phase"] == "merging":
         return max(merge - el_phase, 10), 0.9 + 0.1 * min(el_phase / merge, 0.95)
     return 0.0, 1.0
@@ -278,7 +295,6 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     for t, _, cnt in tiles:
         fin = 1.0 if t in done else 0.0
         OV["tiles"][t] = {"cnt": cnt, "cpu": fin, "sptf": 1.0 if (fin or not spt) else 0.0}
-    OV["cpu_pts0"] = sum(v["cnt"] for v in OV["tiles"].values() if v["cpu"] >= 1)
     OV["jobs"], OV["spt"] = jobs, spt
     _phase("tiles")
     ready = {t: threading.Event() for t, _, _ in tiles}
@@ -303,8 +319,7 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
             rc = _stream([sys.executable, "-m", "tools.classify", path, "--spt", "--spt-only", "--copy-to", "",
                           "--beat", "30"], f"SPT {t[0]},{t[1]}", base, on_spt)
             OV["tiles"][t]["sptf"] = 1.0
-            OV["spt_time"] += time.time() - ts
-            OV["spt_pts"] += cnt
+            OV["spt_rows"].append((cnt, time.time() - ts))
             if rc != 0:
                 spt_failed.add(t)
             ready[t].set()
@@ -319,8 +334,7 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
         t, path, cnt = item
         ready[t].wait()
         tag = f"tile {t[0]},{t[1]}"
-        if OV["cpu_t0"] is None:
-            OV["cpu_t0"] = time.time()
+        tc = time.time()
 
         def on_cpu(ln, t=t):
             m = _PCT.search(ln)
@@ -328,6 +342,7 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
                 OV["tiles"][t]["cpu"] = max(OV["tiles"][t]["cpu"], min(int(m.group(1)) / 100.0, 0.99))
         rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", "", "--beat", "30"], tag, cpu_env, on_cpu)
         OV["tiles"][t]["cpu"] = 1.0
+        OV["cpu_rows"].append((cnt, time.time() - tc))
         summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
         if rc != 0 or not os.path.exists(summ):
             raise RuntimeError(f"tile {t} failed (exit {rc})")
@@ -337,9 +352,8 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
             _save(ck, state)
             prog["pts"] += cnt
             prog["n"] += 1
-            el = time.time() - t0
-            left = el / max(prog["pts"] - prog.get("pts0", 0), 1) * (total - prog["pts"])
-            print(f"\n########## tiles done {prog['n']}/{len(tiles)} | {_fmt(el)} so far | about {_fmt(left)} left"
+            left, _ = _eta()
+            print(f"\n########## tiles done {prog['n']}/{len(tiles)} | {_fmt(time.time() - t0)} so far | about {_fmt(left)} left overall"
                   f"{' (SPT failed for this tile, classified without it)' if t in spt_failed else ''} ##########\n", flush=True)
         return t, out
 
