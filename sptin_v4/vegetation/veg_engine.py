@@ -279,6 +279,9 @@ def finalize_vegetation(ctx: PipelineContext) -> None:
     noise = rem & (hag < C.NOISE_LOW_HAG)
     tgt = rem & ~noise
     veg = decide_veg_objects(ctx, tgt, vt) if C.VEG_OBJECTS_ENABLED else tgt & (vt > 0)
+    forced = ctx.feats.get("referee_plant")
+    if forced is not None:
+        veg |= tgt & forced        # crown patches the referee took out of buildings
     ctx.labels[noise] = C.CLS_UNCLASSIFIED
     ctx.labels[tgt & ~veg] = C.CLS_UNCLASSIFIED
     ctx.labels[veg & (hag < C.VEG_LOW_MAX_HAG)] = C.CLS_LOW_VEG

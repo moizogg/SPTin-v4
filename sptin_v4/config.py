@@ -324,6 +324,11 @@ REFEREE = {
     "region_veg_min": 1.5,      # cell's building points: mean plant score at least this ...
     "region_min_green": 0.6,    # ... and (with colour) at least this share of green points
     "region_min_m2": 25.0,      # connected patch at least this big (scattered mossy roof cells stay roof)
+    "region_shape": True,       # ... or whatever its colour, a rounded rough skin (red / flowering / dusty crowns)
+    "region_scat_min": 0.012, "region_rough_min": 0.020, "region_min_pts_cell": 3,
+    "region_open_m": 0.5,       # opening radius: removes thin edge strips before the area test (colour patches)
+    "region_smooth_m": 1.5,     # crown-shape patches: share of curved cells over this window >= 0.5
+    "region_max_nz": 0.90,      # crown-shape patches: dome-like tilt (rooftop equipment ~0.95, crowns 0.77-0.86)
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
 }
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
