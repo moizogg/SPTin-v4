@@ -303,6 +303,8 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     # SPT: bigger sub-tiles (5 M points incl. its 20 m overlap instead of 2 M) read far fewer overlap points
     # on dense clouds; it still splits a sub-tile if the GPU runs out of memory
     base.setdefault("SPTIN_SPT_TARGET_PTS", "5e6")
+    # and a 10 m context margin instead of 20 m: on dense clouds SPT then reads ~1.5x the points it labels, not ~2.5x
+    base.setdefault("SPTIN_SPT_HALO", "10")
     cpu_env = dict(base, SPTIN_WORKERS=str(max(1, (os.cpu_count() or 2) // max(1, jobs))))
     total = sum(c for _, _, c in tiles)
     lock = threading.Lock()
