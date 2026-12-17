@@ -20,7 +20,8 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
     """
     import laspy
 
-    las = laspy.read(in_path)
+    from sptin_v4.parallel import las_read, las_write
+    las = las_read(in_path)
     if len(las.points) != cls.shape[0]:
         raise ValueError(f"point count mismatch: file {len(las.points)} vs classes {cls.shape[0]}")
     cls = cls.astype(np.uint8)
@@ -36,7 +37,7 @@ def write_classified(in_path: str, out_path: str, cls: np.ndarray) -> str:
     las.classification = cls
     tmp = out_path + ".tmp" + os.path.splitext(out_path)[1]
     try:
-        las.write(tmp)
+        las_write(las, tmp)
     except Exception as exc:  # noqa: BLE001
         if out_path.lower().endswith(".laz"):
             logger.warning("LAZ write failed (%s); writing uncompressed .las instead", exc)
@@ -110,7 +111,8 @@ def verify_bit_exact(in_path: str, out_path: str) -> bool:
     """
     import laspy
 
-    a, b = laspy.read(in_path), laspy.read(out_path)
+    from sptin_v4.parallel import las_read, pmap
+    a, b = pmap(las_read, [in_path, out_path], 2)
     checks: list[tuple[str, bool]] = []
     info: list[tuple[str, bool]] = []
     ha, hb = a.header, b.header

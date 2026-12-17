@@ -71,7 +71,14 @@ def _unit_factors(header) -> tuple[float, float]:
 def read_points(path: str, intensity_mode: str, stretch_p99: float = 0.5):
     import laspy
 
-    las = laspy.read(path)
+    kw = {}
+    if str(path).lower().endswith(".laz"):
+        try:
+            if laspy.LazBackend.LazrsParallel.is_available():
+                kw = {"laz_backend": laspy.LazBackend.LazrsParallel}
+        except Exception:  # noqa: BLE001
+            pass
+    las = laspy.read(path, **kw)
     fxy, fz = _unit_factors(las.header)
     x = np.asarray(las.x, dtype=np.float64) * fxy
     y = np.asarray(las.y, dtype=np.float64) * fxy

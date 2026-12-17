@@ -170,7 +170,8 @@ def read_las(path: str) -> PipelineContext:
     import laspy
 
     logger.info("Reading LAS/LAZ file: %s", path)
-    las = laspy.read(path)
+    from sptin_v4.parallel import las_read
+    las = las_read(path)
     xyz = np.column_stack(
         [np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)]
     ).astype(np.float64)
