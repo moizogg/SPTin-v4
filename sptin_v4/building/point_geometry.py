@@ -167,14 +167,21 @@ def point_geometry_by_candidate(ctx: PipelineContext, n_cand: int) -> pd.DataFra
     tl = tid[okn]
     if len(tp) > 0:
         tree = cKDTree(tp[:, :2])
-        d, nb = tree.query(tp[:, :2], k=G["disp_k"], distance_upper_bound=r_disp)
-        okk = np.isfinite(d)
-        nb = np.where(okk, nb, 0)
-        same = okk & (tl[nb] == tl[:, None])
-        mn = (tn[nb] * same[..., None]).sum(1)
-        mn /= np.maximum(np.linalg.norm(mn, axis=1, keepdims=True), 1e-9)
-        ang = np.degrees(np.arccos(np.clip((mn * tn).sum(1), -1.0, 1.0)))
-        ang[same.sum(1) < 5] = np.nan
+        ang = np.full(len(tp), np.nan)
+
+        def disp_work(se):     # per chunk on all cores; every point's angle depends only on its neighbours
+            s, e = se
+            d, nb = tree.query(tp[s:e, :2], k=G["disp_k"], distance_upper_bound=r_disp)
+            okk = np.isfinite(d)
+            nb = np.where(okk, nb, 0)
+            same = okk & (tl[nb] == tl[s:e, None])
+            mn = (tn[nb] * same[..., None]).sum(1)
+            mn /= np.maximum(np.linalg.norm(mn, axis=1, keepdims=True), 1e-9)
+            a_ = np.degrees(np.arccos(np.clip((mn * tn[s:e]).sum(1), -1.0, 1.0)))
+            a_[same.sum(1) < 5] = np.nan
+            ang[s:e] = a_
+
+        _run_chunks(disp_work, len(tp), 50_000)
         okd = np.isfinite(ang)
         disp = ndimage.median(ang[okd], tl[okd], np.arange(1, n_cand + 1)) if okd.any() else np.full(n_cand, np.nan)
         nd = np.bincount(tl[okd], minlength=n_cand + 1)[1:]
