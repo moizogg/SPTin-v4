@@ -143,25 +143,60 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     # --- 2. roof-capable body vs thin parts, per height band: a 1 m wall built against a 3 m house
     # is still thin at its own height (seen from above the two touch, but they are different things)
     disk = _disk(wmax, res)
-    body = np.zeros((H, W), bool)
-    thin = np.zeros((H, W), bool)
     band = C.FENCE_SHAPE_BAND_M
     t = np.nan_to_num(topg, nan=-1.0)
-    for lvl in np.arange(min_h, max(float(np.nanmax(t)), min_h) + band, band / 2):
-        s_b = struct & (t >= lvl - band) & (t <= lvl + band)
-        if not s_b.any():
-            continue
+    levels = list(np.arange(min_h, max(float(np.nanmax(t)), min_h) + band, band / 2))
+    # every height band x raster block is an independent job (all cores). An opening with a disk of
+    # radius r only looks 2r cells around a cell, so each block is processed with a 2r halo and only
+    # its own cells are kept: identical to running the opening on the whole raster. Blocks without
+    # structure in a band are skipped (tall bands are nearly empty on large areas).
+    from sptin_v4.parallel import grid_blocks, pmap
+    blocks = grid_blocks(H, W, 512)
+    halo = 2 * (disk.shape[0] // 2) + 1
+
+    def open_job(job):
+        lvl, (r0, r1, c0, c1) = job
+        R0, R1, C0, C1 = max(r0 - halo, 0), min(r1 + halo, H), max(c0 - halo, 0), min(c1 + halo, W)
+        tt = t[R0:R1, C0:C1]
+        s_b = struct[R0:R1, C0:C1] & (tt >= lvl - band) & (tt <= lvl + band)
+        sl = (slice(r0 - R0, r1 - R0), slice(c0 - C0, c1 - C0))
+        if not s_b[sl].any():       # both outputs are subsets of s_b in this block
+            return None
         b_b = ndimage.binary_opening(s_b, structure=disk)
-        core = (t >= lvl - band / 4) & (t < lvl + band / 4)
-        body |= b_b & core
-        thin |= s_b & ~b_b & core
+        core = (tt >= lvl - band / 4) & (tt < lvl + band / 4)
+        return (r0, r1, c0, c1, (b_b & core)[sl], (s_b & ~b_b & core)[sl])
+
+    body = np.zeros((H, W), bool)
+    thin = np.zeros((H, W), bool)
+    for r in pmap(open_job, [(lvl, b) for lvl in levels for b in blocks]):
+        if r is None:
+            continue
+        r0, r1, c0, c1, bb, th = r
+        body[r0:r1, c0:c1] |= bb
+        thin[r0:r1, c0:c1] |= th
     thin &= ~body
     # smeared roof edges (drone): a thin rim right against something clearly taller is roof edge
+    k_hug = max(1, int(round(C.FENCE_SHAPE_HUG_M / res)))
+
+    def hug_job(job):
+        lvl, (r0, r1, c0, c1) = job
+        R0, R1, C0, C1 = max(r0 - k_hug, 0), min(r1 + k_hug, H), max(c0 - k_hug, 0), min(c1 + k_hug, W)
+        tt = t[R0:R1, C0:C1]
+        sl = (slice(r0 - R0, r1 - R0), slice(c0 - C0, c1 - C0))
+        want = thin[r0:r1, c0:c1] & (tt[sl] >= lvl - band / 4) & (tt[sl] < lvl + band / 4)
+        if not want.any():
+            return None
+        hi = body[R0:R1, C0:C1] & (tt >= lvl + C.FENCE_SHAPE_RIM_DH)
+        if not hi.any():
+            return None
+        near = ndimage.binary_dilation(hi, iterations=k_hug)
+        return (r0, r1, c0, c1, near[sl] & want)
+
     taller = np.zeros((H, W), bool)
-    for lvl in np.arange(min_h, max(float(np.nanmax(t)), min_h) + band, band / 2):
-        hi = body & (t >= lvl + C.FENCE_SHAPE_RIM_DH)
-        near = ndimage.binary_dilation(hi, iterations=max(1, int(round(C.FENCE_SHAPE_HUG_M / res))))
-        taller |= near & thin & (t >= lvl - band / 4) & (t < lvl + band / 4)
+    for r in pmap(hug_job, [(lvl, b) for lvl in levels for b in blocks]):
+        if r is not None:
+            r0, r1, c0, c1, tw = r
+            taller[r0:r1, c0:c1] |= tw
 
     # --- 3. thin pieces -> walls
     dz = _per(C.FENCE_SHAPE_JOIN_DZ_M, mod)

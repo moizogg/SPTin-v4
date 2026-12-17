@@ -495,6 +495,17 @@ def detect_towers(ctx: PipelineContext) -> None:
     diag = []
     n_t = 0
     n_hang = 0
+    # per component: its cells and its high points, grouped once (scanning the whole grid and every point
+    # once per tall object was the slow part on large drone areas with hundreds of trees)
+    compf = comp.ravel()
+    c_order = np.argsort(compf, kind="stable")
+    c_bnd = np.searchsorted(compf[c_order], np.arange(k + 2))
+    hi_idx = np.flatnonzero((~ctx.is_ground) & (hag >= C.TOWER_SEED_HAG))
+    hi_c = compf[cell[hi_idx]]
+    h_order = np.argsort(hi_c, kind="stable")
+    hi_sorted = hi_idx[h_order]
+    h_bnd = np.searchsorted(hi_c[h_order], np.arange(k + 2))
+    pv_all = np.asarray(ctx.probs["dales_veg"], np.float32) if (ctx.probs and ctx.probs.get("dales_veg") is not None) else None
     for bi in range(bnd.size - 1):
         pts = sidx[bnd[bi]:bnd[bi + 1]]
         i = int(pc[pts[0]])
@@ -503,7 +514,8 @@ def detect_towers(ctx: PipelineContext) -> None:
         hmax = float(np.percentile(hag[pts], 98))
         if hmax < C.TOWER_GANTRY_MIN_H:
             continue
-        cy_, cx_ = np.nonzero(comp == i)
+        cells_i = c_order[c_bnd[i]:c_bnd[i + 1]]
+        cy_, cx_ = np.divmod(cells_i, W)
         wxy = np.c_[g.x0 + (cx_ + 0.5) * g.res, g.y0 + (cy_ + 0.5) * g.res]
         lmaj, lmin = _obb(wxy)
         lmaj += g.res
@@ -518,11 +530,9 @@ def detect_towers(ctx: PipelineContext) -> None:
             continue
         # judge the seed on ALL its high points, leaves included: a tree touching a line is mostly green
         # (or vegetation for SPT); steel is not
-        cells_i = np.flatnonzero(comp.ravel() == i)
-        allhi = (~ctx.is_ground) & (hag >= C.TOWER_SEED_HAG) & np.isin(cell, cells_i)
-        gsh = float(green[allhi].mean()) if allhi.any() else 0.0
-        pv = ctx.probs.get("dales_veg") if ctx.probs else None
-        vsh = float(np.nanmean(np.asarray(pv, np.float32)[allhi])) if (pv is not None and allhi.any()) else 0.0
+        allhi = np.sort(hi_sorted[h_bnd[i]:h_bnd[i + 1]])
+        gsh = float(green[allhi].mean()) if allhi.size else 0.0
+        vsh = float(np.nanmean(pv_all[allhi])) if (pv_all is not None and allhi.size) else 0.0
         rec["green"], rec["spt_veg"] = round(gsh, 2), round(vsh, 2)
         if gsh > C.TOWER_MAX_GREEN or vsh > C.TOWER_MAX_SPT_VEG:
             rec["decision"] = "rejected: plant (green / SPT vegetation)"
