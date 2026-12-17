@@ -300,6 +300,9 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     ready = {t: threading.Event() for t, _, _ in tiles}
     spt_failed = set()
     base = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
+    # SPT: bigger sub-tiles (5 M points incl. its 20 m overlap instead of 2 M) read far fewer overlap points
+    # on dense clouds; it still splits a sub-tile if the GPU runs out of memory
+    base.setdefault("SPTIN_SPT_TARGET_PTS", "5e6")
     cpu_env = dict(base, SPTIN_WORKERS=str(max(1, (os.cpu_count() or 2) // max(1, jobs))))
     total = sum(c for _, _, c in tiles)
     lock = threading.Lock()

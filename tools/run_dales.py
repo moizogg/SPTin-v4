@@ -271,7 +271,7 @@ def main(argv=None):
     ap.add_argument("--out-dir", default=os.path.join(cache, "experts"))
     ap.add_argument("--tile", type=float, default=None, help="core tile side in metres (default: auto from density)")
     ap.add_argument("--halo", type=float, default=20.0, help="context margin around each tile, metres")
-    ap.add_argument("--target-pts", type=float, default=2.0e6, help="auto tile size aims at this many points per tile incl. halo")
+    ap.add_argument("--target-pts", type=float, default=float(os.environ.get("SPTIN_SPT_TARGET_PTS", 2.0e6)), help="auto tile size aims at this many points per tile incl. halo")
     ap.add_argument("--intensity", choices=["auto", "dales", "stretch", "zero"], default="auto",
                     help="auto = official DALES formula if the file has intensity, else zero")
     ap.add_argument("--stretch-p99", type=float, default=0.5, help="stretch mode: model value given to the file's 99th percentile")
