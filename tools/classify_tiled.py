@@ -10,6 +10,8 @@
 4. Merge: every point takes the class from the tile whose CORE holds it (the overlap is only context,
    so roofs and crowns on a tile edge are seen whole), written into a copy of the original file:
    same points, same order, only the classification changed (bit-exact check at the end).
+Resumable: <out>/<stem>_tiles/checkpoint.json records the plan, the cut tiles and every finished tile, and
+cached SPT results are reused, so running the same command again after a crash continues where it stopped.
 """
 from __future__ import annotations
 
@@ -155,6 +157,13 @@ def merge(src: str, p: dict, results: dict, out_path: str):
     return out_path, ok, cls
 
 
+def _save(path: str, state: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(state, fh)
+    os.replace(tmp, path)
+
+
 def _stream(cmd, tag, env):
     """Run a child, print its lines with a tile tag; return the exit code."""
     pr = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -166,20 +175,28 @@ def _stream(cmd, tag, env):
     return pr.wait()
 
 
-def run_tiles(tiles, spt: bool, jobs: int, t0: float) -> dict:
+def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> dict:
     """SPT for tile after tile on the GPU (one thread) while up to `jobs` tiles are classified on the CPU."""
     import threading
     from concurrent.futures import ThreadPoolExecutor
+    done = {}
+    for key, out in state.get("done", {}).items():
+        if os.path.exists(out):
+            done[tuple(int(v) for v in key.split(","))] = out
+    if done:
+        print(f"   skipping {len(done)} tiles finished before: {sorted(done)}", flush=True)
+    todo = [it for it in tiles if it[0] not in done]
     ready = {t: threading.Event() for t, _, _ in tiles}
     spt_failed = set()
     base = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
     cpu_env = dict(base, SPTIN_WORKERS=str(max(1, (os.cpu_count() or 2) // max(1, jobs))))
     total = sum(c for _, _, c in tiles)
     lock = threading.Lock()
-    prog = {"pts": 0, "n": 0}
+    prog = {"pts": sum(c for t, _, c in tiles if t in done), "n": len(done)}
+    prog["pts0"] = prog["pts"]
 
     def gpu():
-        for t, path, _ in tiles:
+        for t, path, _ in todo:
             rc = _stream([sys.executable, "-m", "tools.classify", path, "--spt", "--spt-only", "--copy-to", ""],
                          f"SPT {t[0]},{t[1]}", base)
             if rc != 0:
@@ -200,17 +217,21 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float) -> dict:
         summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
         if rc != 0 or not os.path.exists(summ):
             raise RuntimeError(f"tile {t} failed (exit {rc})")
+        out = json.load(open(summ))["output"]
         with lock:
+            state.setdefault("done", {})[f"{t[0]},{t[1]}"] = out
+            _save(ck, state)
             prog["pts"] += cnt
             prog["n"] += 1
             el = time.time() - t0
-            left = el / prog["pts"] * (total - prog["pts"])
+            left = el / max(prog["pts"] - prog.get("pts0", 0), 1) * (total - prog["pts"])
             print(f"\n########## tiles done {prog['n']}/{len(tiles)} | {_fmt(el)} so far | about {_fmt(left)} left"
                   f"{' (SPT failed for this tile, classified without it)' if t in spt_failed else ''} ##########\n", flush=True)
-        return t, json.load(open(summ))["output"]
+        return t, out
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-        return dict(ex.map(cpu, tiles))
+        done.update(dict(ex.map(cpu, todo)))
+    return done
 
 
 def main() -> None:
@@ -232,14 +253,31 @@ def main() -> None:
     print(f"{stem}: tiled run | {os.cpu_count()} cores, RAM free {avail:.0f} GB | {a.jobs} tiles on the CPU at once"
           f"{' + SPT on the GPU alongside' if a.spt else ''} -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
 
-    p = plan(a.las, a.halo, int(cap_m * 1e6))
-    print(f"   {p['n']:,} points -> {p['nx']} x {p['ny']} tiles of {p['size']:.0f} m "
-          f"(largest tile with overlap {p['worst'] / 1e6:.1f} M points)")
     tdir = os.path.join(C.OUT_ROOT, f"{stem}_tiles")
-    tiles = cut(a.las, p, a.halo, tdir, stem)
-    print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far")
+    os.makedirs(tdir, exist_ok=True)
+    ck = os.path.join(tdir, "checkpoint.json")
+    src_id = {"src": os.path.abspath(a.las), "bytes": os.path.getsize(a.las), "halo": a.halo}
+    state = json.load(open(ck)) if os.path.exists(ck) else {}
+    if state.get("src_id") == src_id and state.get("tiles"):
+        p = state["plan"]
+        tiles = [(tuple(t), path, cnt) for t, path, cnt in state["tiles"]]
+        if all(os.path.exists(path) for _, path, _ in tiles):
+            print(f"   RESUMING from checkpoint: {len(tiles)} tiles already cut, "
+                  f"{len(state.get('done', {}))} already classified")
+        else:
+            state = {}
+    else:
+        state = {}
+    if not state:
+        p = plan(a.las, a.halo, int(cap_m * 1e6))
+        print(f"   {p['n']:,} points -> {p['nx']} x {p['ny']} tiles of {p['size']:.0f} m "
+              f"(largest tile with overlap {p['worst'] / 1e6:.1f} M points)")
+        tiles = cut(a.las, p, a.halo, tdir, stem)
+        state = {"src_id": src_id, "plan": p, "tiles": [[list(t), path, cnt] for t, path, cnt in tiles], "done": {}}
+        _save(ck, state)
+        print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far | checkpoint: {ck}")
 
-    results = run_tiles(tiles, a.spt, a.jobs, t0)
+    results = run_tiles(tiles, a.spt, a.jobs, t0, ck, state)
 
     print(f"\n########## merging {len(results)} tiles ##########", flush=True)
     ext = os.path.splitext(a.las)[1].lower() or ".laz"
@@ -262,8 +300,8 @@ def main() -> None:
             if os.path.exists(prev):
                 shutil.copy2(prev, os.path.join(a.copy_to, f"{Path(path).stem}_preview.png"))
         print(f"copied to {dst}")
-    if not a.keep_tiles:
-        shutil.rmtree(tdir, ignore_errors=True)
+    if ok and not a.keep_tiles:
+        shutil.rmtree(tdir, ignore_errors=True)   # checkpoint and tiles go only after a good merge
 
 
 if __name__ == "__main__":
