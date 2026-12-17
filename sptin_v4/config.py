@@ -319,6 +319,11 @@ REFEREE = {
     # already handled by the roof-surface test in building/edge_refine.py
     "conflict_release": False,
     "conflict_bld_min": 2.0,
+    # large leafy patches inside a building object (crown merged with a roof) are released as a whole
+    "region_release": True,
+    "region_veg_min": 1.5,      # cell's building points: mean plant score at least this ...
+    "region_min_green": 0.6,    # ... and (with colour) at least this share of green points
+    "region_min_m2": 25.0,      # connected patch at least this big (scattered mossy roof cells stay roof)
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
 }
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)

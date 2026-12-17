@@ -31,7 +31,7 @@ logger = logging.getLogger("sptin_v4")
 def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
     R = C.REFEREE
     rep = {"objects": 0, "released_objects": 0, "released_points": 0, "conflict_objects": 0,
-           "conflict_points": 0, "decisions": []}
+           "conflict_points": 0, "region_patches": 0, "region_points": 0, "decisions": []}
     ctx.reports["referee"] = rep
     vt_all = ctx.feats.get("veg_total")
     acc = ctx.rasters.get("bldg_accepted")
@@ -103,6 +103,38 @@ def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
                                      "area_m2": round(float(np.unique(ctx.cell[idx]).size * res2), 1),
                                      "building_score": round(b, 2), "plant_score": round(v_med, 2),
                                      "green_share": round(g_sh, 2), "decision": why})
+    # 4) large leafy patches inside building objects (a crown merged with a roof): connected cells whose
+    #    building points are clearly plant on average (and green when colour exists), at least
+    #    region_min_m2 big. Small scattered plant-like spots (mossy roof cells) stay roof.
+    if R.get("region_release", False):
+        rest = np.flatnonzero((lab == C.CLS_BUILDING) & ~release & (ctx.hag >= R["min_hag"]))
+        if rest.size:
+            ncell = ctx.grid.nx * ctx.grid.ny
+            cr = ctx.cell[rest]
+            cnt = np.bincount(cr, minlength=ncell).astype(np.float64)
+            vmean = np.bincount(cr, weights=np.nan_to_num(vt_all[rest].astype(np.float64), nan=0.0),
+                                minlength=ncell) / np.maximum(cnt, 1)
+            plant_cell = (cnt > 0) & (vmean >= R["region_veg_min"])
+            if ctx.rgb is not None:
+                gmean = np.bincount(cr, weights=is_green(ctx)[rest].astype(np.float64), minlength=ncell) / np.maximum(cnt, 1)
+                plant_cell &= gmean >= R["region_min_green"]
+            plab, npl = ndimage.label(plant_cell.reshape(bf.shape), structure=np.ones((3, 3), int))
+            if npl:
+                area = np.bincount(plab.ravel(), minlength=npl + 1) * res2
+                big = area >= R["region_min_m2"]
+                big[0] = False
+                sel_cells = big[plab.ravel()]
+                hit = rest[sel_cells[cr]]
+                release[hit] = True
+                rep["region_patches"] = int(big.sum())
+                rep["region_points"] = int(hit.size)
+                for r_id in np.flatnonzero(big)[:20]:
+                    cc = np.flatnonzero(plab.ravel() == r_id)
+                    yy, xx = np.divmod(cc, bf.shape[1])
+                    rep["decisions"].append({"x": round(float(ctx.grid.x0 + (xx.mean() + 0.5) * ctx.grid.res), 1),
+                                             "y": round(float(ctx.grid.y0 + (yy.mean() + 0.5) * ctx.grid.res), 1),
+                                             "area_m2": round(float(area[r_id]), 1),
+                                             "decision": "leafy patch inside a building released"})
     if release.any():
         lab[release] = 0
         # keep the building footprint raster in step for the stages that follow (fences, cars)
