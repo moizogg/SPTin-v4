@@ -90,7 +90,8 @@ class Sam3:
         import torch
         from PIL import Image
         out = {}
-        with torch.inference_mode():
+        # SAM 3 keeps parts of the model in bfloat16 (as in Meta's example notebooks): run under autocast
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
             state = self.proc.set_image(Image.fromarray(tile))
             for p in prompts:
                 o = self.proc.set_text_prompt(state=state, prompt=p)
