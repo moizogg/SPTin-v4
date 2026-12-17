@@ -1,0 +1,221 @@
+"""Classify a cloud too big for memory in overlapping tiles, then write ONE output in the original order.
+
+    python -m tools.classify_tiled /path/big.laz [--spt] [--copy-to DIR] [--halo 40] [--max-tile-mpts 45]
+
+1. Plan: a 10 m point-count map of the file picks the largest square tiles whose points, overlap
+   included, stay under --max-tile-mpts (default: what fits in RAM, capped at 45 M).
+2. Cut: one streaming pass writes each tile plus a --halo metre overlap on every side.
+3. Classify: every tile runs through tools.classify (SPT + full pipeline, live status), one after another.
+4. Merge: every point takes the class from the tile whose CORE holds it (the overlap is only context,
+   so roofs and crowns on a tile edge are seen whole), written into a copy of the original file:
+   same points, same order, only the classification changed (bit-exact check at the end).
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from sptin_v4 import config as C  # noqa: E402
+from sptin_v4.parallel import _laz_kw  # noqa: E402
+
+CHUNK = 5_000_000
+
+
+def _fmt(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def _avail_gb() -> float:
+    try:
+        return int(open("/proc/meminfo").read().split("MemAvailable:")[1].split()[0]) / 1e6
+    except (OSError, IndexError, ValueError):
+        return float("nan")
+
+
+def _tile_ids(x, y, x0, y0, size, nx, ny):
+    tx = np.clip(np.floor((x - x0) / size).astype(np.int64), 0, nx - 1)
+    ty = np.clip(np.floor((y - y0) / size).astype(np.int64), 0, ny - 1)
+    return tx, ty
+
+
+def plan(src: str, halo: float, cap: int):
+    import laspy
+    with laspy.open(src) as f:
+        h = f.header
+        x0, y0, x1, y1 = float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]), float(h.maxs[1])
+        n = int(h.point_count)
+        b = 10.0
+        hx, hy = int((x1 - x0) // b) + 1, int((y1 - y0) // b) + 1
+        hist = np.zeros((hy, hx), np.int64)
+        done = 0
+        for ch in f.chunk_iterator(CHUNK):
+            ix = np.minimum(((np.asarray(ch.x) - x0) // b).astype(np.int64), hx - 1)
+            iy = np.minimum(((np.asarray(ch.y) - y0) // b).astype(np.int64), hy - 1)
+            np.add.at(hist, (iy, ix), 1)
+            done += len(ch)
+            print(f"\r   planning: {done / 1e6:.0f} / {n / 1e6:.0f} M points read", end="", flush=True)
+    print()
+    cs = np.pad(hist, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+
+    def box(r0, r1, c0, c1):
+        r0, c0 = max(r0, 0), max(c0, 0)
+        r1, c1 = min(r1, hy), min(c1, hx)
+        return int(cs[r1, c1] - cs[r0, c1] - cs[r1, c0] + cs[r0, c0]) if r1 > r0 and c1 > c0 else 0
+
+    span = max(x1 - x0, y1 - y0)
+    hb = int(math.ceil(halo / b))
+    for k in range(1, 200):
+        size = math.ceil(span / k / b) * b
+        nx, ny = int(math.ceil((x1 - x0 + 1e-6) / size)), int(math.ceil((y1 - y0 + 1e-6) / size))
+        sb = int(size // b)
+        worst = max(box(j * sb - hb, (j + 1) * sb + hb, i * sb - hb, (i + 1) * sb + hb)
+                    for i in range(nx) for j in range(ny))
+        if worst <= cap:
+            return dict(x0=x0, y0=y0, size=size, nx=nx, ny=ny, n=n, worst=worst)
+    raise SystemExit("could not find a tiling under the point cap")
+
+
+def cut(src: str, p: dict, halo: float, tdir: str, stem: str):
+    import laspy
+    os.makedirs(tdir, exist_ok=True)
+    x0, y0, size, nx, ny = p["x0"], p["y0"], p["size"], p["nx"], p["ny"]
+    tiles = [(i, j) for j in range(ny) for i in range(nx)]
+    paths = {t: os.path.join(tdir, f"{stem}_t{t[0]}_{t[1]}.laz") for t in tiles}
+    with laspy.open(src) as f:
+        writers = {t: laspy.open(paths[t], mode="w", header=copy.deepcopy(f.header), **_laz_kw(paths[t]))
+                   for t in tiles}
+        counts = {t: 0 for t in tiles}
+        done = 0
+        for ch in f.chunk_iterator(CHUNK):
+            x, y = np.asarray(ch.x), np.asarray(ch.y)
+            for (i, j) in tiles:
+                s = ((x >= x0 + i * size - halo) & (x < x0 + (i + 1) * size + halo) &
+                     (y >= y0 + j * size - halo) & (y < y0 + (j + 1) * size + halo))
+                if s.any():
+                    writers[(i, j)].write_points(ch[s])
+                    counts[(i, j)] += int(s.sum())
+            done += len(ch)
+            print(f"\r   cutting tiles: {done / 1e6:.0f} / {p['n'] / 1e6:.0f} M points", end="", flush=True)
+        for w in writers.values():
+            w.close()
+    print()
+    keep = []
+    for t in tiles:
+        if counts[t] == 0:
+            os.remove(paths[t])
+        else:
+            keep.append((t, paths[t], counts[t]))
+    return keep
+
+
+def merge(src: str, p: dict, results: dict, out_path: str):
+    import laspy
+    from sptin_v4.io_out import verify_bit_exact, write_classified
+    x0, y0, size, nx, ny = p["x0"], p["y0"], p["size"], p["nx"], p["ny"]
+    print("   merge: reading tile ids of the original points ...", flush=True)
+    tid = np.empty(p["n"], np.int32)
+    pos = 0
+    with laspy.open(src) as f:
+        for ch in f.chunk_iterator(CHUNK):
+            tx, ty = _tile_ids(np.asarray(ch.x), np.asarray(ch.y), x0, y0, size, nx, ny)
+            tid[pos:pos + len(ch)] = ty * nx + tx
+            pos += len(ch)
+    cls = np.full(p["n"], C.CLS_UNCLASSIFIED, np.uint8)
+    order = np.argsort(tid, kind="stable")          # original indices grouped by tile, original order kept
+    starts = np.searchsorted(tid[order], np.arange(nx * ny + 1))
+    for (i, j), tile_out in results.items():
+        k = j * nx + i
+        idx = order[starts[k]:starts[k + 1]]
+        t = laspy.read(tile_out, **_laz_kw(tile_out))
+        tx, ty = _tile_ids(np.asarray(t.x), np.asarray(t.y), x0, y0, size, nx, ny)
+        core = (tx == i) & (ty == j)
+        if int(core.sum()) != len(idx):
+            raise SystemExit(f"tile {i},{j}: {int(core.sum())} core points in the output but {len(idx)} in the original")
+        cls[idx] = np.asarray(t.classification)[core]
+        print(f"   merge: tile {i},{j}: {len(idx):,} points", flush=True)
+        del t
+    print("   merge: writing the output (original file with new classes) ...", flush=True)
+    out_path = write_classified(src, out_path, cls)
+    ok = verify_bit_exact(src, out_path)
+    return out_path, ok, cls
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("las")
+    ap.add_argument("--spt", action="store_true")
+    ap.add_argument("--copy-to", default="")
+    ap.add_argument("--halo", type=float, default=40.0, help="overlap on every side of a tile (m)")
+    ap.add_argument("--max-tile-mpts", type=float, default=0, help="points per tile incl. overlap (M); 0 = from RAM")
+    ap.add_argument("--keep-tiles", action="store_true")
+    a = ap.parse_args()
+    t0 = time.time()
+    stem = Path(a.las).stem
+    avail = _avail_gb()
+    cap_m = a.max_tile_mpts or max(10.0, min(45.0, 0.6 * avail / 0.3 if avail == avail else 30.0))
+    print(f"{stem}: tiled run | RAM free {avail:.0f} GB -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
+
+    p = plan(a.las, a.halo, int(cap_m * 1e6))
+    print(f"   {p['n']:,} points -> {p['nx']} x {p['ny']} tiles of {p['size']:.0f} m "
+          f"(largest tile with overlap {p['worst'] / 1e6:.1f} M points)")
+    tdir = os.path.join(C.OUT_ROOT, f"{stem}_tiles")
+    tiles = cut(a.las, p, a.halo, tdir, stem)
+    print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far")
+
+    results = {}
+    done_pts, t_cls = 0, time.time()
+    total = sum(c for _, _, c in tiles)
+    for k, (t, path, cnt) in enumerate(tiles, 1):
+        eta = ""
+        if done_pts:
+            eta = f" | about {_fmt((time.time() - t_cls) / done_pts * (total - done_pts))} left for the tiles"
+        print(f"\n########## tile {k}/{len(tiles)} ({t[0]},{t[1]}): {cnt / 1e6:.1f} M points{eta} ##########", flush=True)
+        cmd = [sys.executable, "-m", "tools.classify", path, "--copy-to", ""] + (["--spt"] if a.spt else [])
+        rc = subprocess.call(cmd, cwd=str(ROOT))
+        summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
+        if rc != 0 or not os.path.exists(summ):
+            raise SystemExit(f"tile {t} failed (exit {rc})")
+        results[t] = json.load(open(summ))["output"]
+        done_pts += cnt
+
+    print(f"\n########## merging {len(results)} tiles ##########", flush=True)
+    ext = os.path.splitext(a.las)[1].lower() or ".laz"
+    out_dir = os.path.join(C.OUT_ROOT, stem)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path, ok, cls = merge(a.las, p, results, os.path.join(out_dir, f"{stem}_v4{ext}"))
+    names = {1: "unclassified", 2: "ground", 3: "low veg", 4: "medium veg", 5: "high veg", 6: "building",
+             14: "wire", 15: "tower", 20: "fence", 64: "pole"}
+    u, c = np.unique(cls, return_counts=True)
+    print(f"\n=== {stem}: done in {(time.time() - t0) / 60:.1f} min ===")
+    print("classes: " + "  ".join(f"{names.get(int(v), v)} {100 * n / len(cls):.1f}%" for v, n in zip(u, c)))
+    print(f"bit-exact (only the class changed): {'PASS' if ok else 'FAIL'}")
+    print(f"LAZ: {out_path} ({os.path.getsize(out_path) / 1e6:.0f} MB)")
+    if a.copy_to:
+        os.makedirs(a.copy_to, exist_ok=True)
+        dst = os.path.join(a.copy_to, os.path.basename(out_path))
+        shutil.copy2(out_path, dst)
+        for t, path, _ in tiles:
+            prev = os.path.join(C.OUT_ROOT, Path(path).stem, "classes_preview.png")
+            if os.path.exists(prev):
+                shutil.copy2(prev, os.path.join(a.copy_to, f"{Path(path).stem}_preview.png"))
+        print(f"copied to {dst}")
+    if not a.keep_tiles:
+        shutil.rmtree(tdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
