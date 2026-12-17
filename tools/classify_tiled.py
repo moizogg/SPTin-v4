@@ -49,6 +49,94 @@ def _avail_gb() -> float:
         return float("nan")
 
 
+# --------------------------------------------------------------------------------------
+# Overall progress: one line every 10 s with the phase, tiles done and the time left for the WHOLE job.
+# Until real speeds are measured it uses typical rates (L4 + 12 cores, from the 61.6 M Multan run).
+# --------------------------------------------------------------------------------------
+import re as _re
+import threading as _th
+
+OV = {"phase": "planning", "t0": time.time(), "n": 0, "read": 0, "cut": 0, "halo_n": 0, "jobs": 2, "spt": True,
+      "tiles": {}, "spt_time": 0.0, "spt_pts": 0.0, "cpu_t0": None, "cpu_pts0": 0.0, "merge_t0": None,
+      "phase_t0": time.time()}
+RATE = {"read": 2.5e6, "cut": 1.2e6, "spt": 6.5e4, "cpu": 1.6e5, "merge": 1.0e6}   # points per second
+_PCT = _re.compile(r"\]\s*(\d+)%\s*\|")
+_SPT = _re.compile(r"tiles (\d+) of <= (\d+)")
+
+
+def _ram_used_gb():
+    try:
+        m = open("/proc/meminfo").read()
+        tot = int(m.split("MemTotal:")[1].split()[0]); av = int(m.split("MemAvailable:")[1].split()[0])
+        return (tot - av) / 1e6, tot / 1e6
+    except (OSError, IndexError, ValueError):
+        return float("nan"), float("nan")
+
+
+def _eta():
+    n = max(OV["n"], 1)
+    now = time.time()
+    el_phase = now - OV["phase_t0"]
+    T = OV["tiles"]
+    hn = OV["halo_n"] or 1.15 * n
+    r_cpu = RATE["cpu"]
+    cpu_done = sum(v["cnt"] * v["cpu"] for v in T.values())
+    if OV["cpu_t0"] and cpu_done - OV["cpu_pts0"] > 2e6:
+        r_cpu = (cpu_done - OV["cpu_pts0"]) / max(now - OV["cpu_t0"], 1)
+    r_spt = OV["spt_pts"] / OV["spt_time"] if OV["spt_time"] > 30 else RATE["spt"]
+    one_tile = (max((v["cnt"] for v in T.values()), default=hn / 6)) / max(r_cpu / max(OV["jobs"], 1), 1)
+    merge = n / RATE["merge"]
+    if OV["phase"] == "planning":
+        r = OV["read"] / el_phase if OV["read"] > 5e6 else RATE["read"]
+        rest = (n - OV["read"]) / r + hn / RATE["cut"]
+        tiles = max(hn / r_cpu, (hn / r_spt if OV["spt"] else 0) + one_tile)
+        return rest + tiles + merge, OV["read"] / n * 0.05
+    if OV["phase"] == "cutting":
+        r = OV["cut"] / el_phase if OV["cut"] > 5e6 else RATE["cut"] / 1.15
+        rest = (n - OV["cut"]) / r
+        tiles = max(hn / r_cpu, (hn / r_spt if OV["spt"] else 0) + one_tile)
+        return rest + tiles + merge, 0.05 + OV["cut"] / n * 0.1
+    if OV["phase"] == "tiles":
+        rem_cpu = sum(v["cnt"] * (1 - v["cpu"]) for v in T.values()) / r_cpu
+        rem_spt = sum(v["cnt"] * (1 - v["sptf"]) for v in T.values()) / r_spt if OV["spt"] else 0.0
+        rem = max(rem_cpu, rem_spt + (one_tile if rem_spt > 0 else 0)) + merge
+        frac = 0.15 + 0.75 * (cpu_done / max(sum(v["cnt"] for v in T.values()), 1))
+        return rem, frac
+    if OV["phase"] == "merging":
+        return max(merge - el_phase, 10), 0.9 + 0.1 * min(el_phase / merge, 0.95)
+    return 0.0, 1.0
+
+
+def _ticker(beat=10.0):
+    while OV["phase"] != "done":
+        time.sleep(beat)
+        if OV["phase"] == "done":
+            break
+        left, frac = _eta()
+        el = time.time() - OV["t0"]
+        T = OV["tiles"]
+        used, tot = _ram_used_gb()
+        bar = "#" * int(frac * 20) + "." * (20 - int(frac * 20))
+        extra = ""
+        if OV["phase"] == "planning":
+            extra = f"reading {OV['read'] / 1e6:.0f}/{OV['n'] / 1e6:.0f} M"
+        elif OV["phase"] == "cutting":
+            extra = f"cutting {OV['cut'] / 1e6:.0f}/{OV['n'] / 1e6:.0f} M"
+        elif OV["phase"] == "tiles":
+            run = [f"{k[0]},{k[1]} {100 * v['cpu']:.0f}%" for k, v in T.items() if 0 < v["cpu"] < 1]
+            extra = (f"SPT {sum(v['sptf'] >= 1 for v in T.values())}/{len(T)} | classified "
+                     f"{sum(v['cpu'] >= 1 for v in T.values())}/{len(T)}" + (f" | running {', '.join(run)}" if run else ""))
+        elif OV["phase"] == "merging":
+            extra = "writing the merged output"
+        print(f"=== OVERALL [{_fmt(el)}] [{bar}] {100 * frac:3.0f}% | {OV['phase']}: {extra} | ~{_fmt(left)} left "
+              f"| RAM {used:.0f}/{tot:.0f} GB ===", flush=True)
+
+
+def _phase(name):
+    OV["phase"] = name
+    OV["phase_t0"] = time.time()
+
+
 def _tile_ids(x, y, x0, y0, size, nx, ny):
     tx = np.clip(np.floor((x - x0) / size).astype(np.int64), 0, nx - 1)
     ty = np.clip(np.floor((y - y0) / size).astype(np.int64), 0, ny - 1)
@@ -61,6 +149,7 @@ def plan(src: str, halo: float, cap: int):
         h = f.header
         x0, y0, x1, y1 = float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]), float(h.maxs[1])
         n = int(h.point_count)
+        OV["n"] = n
         b = 10.0
         hx, hy = int((x1 - x0) // b) + 1, int((y1 - y0) // b) + 1
         hist = np.zeros((hy, hx), np.int64)
@@ -70,8 +159,7 @@ def plan(src: str, halo: float, cap: int):
             iy = np.minimum(((np.asarray(ch.y) - y0) // b).astype(np.int64), hy - 1)
             np.add.at(hist, (iy, ix), 1)
             done += len(ch)
-            print(f"\r   planning: {done / 1e6:.0f} / {n / 1e6:.0f} M points read", end="", flush=True)
-    print()
+            OV["read"] = done
     cs = np.pad(hist, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
 
     def box(r0, r1, c0, c1):
@@ -112,10 +200,9 @@ def cut(src: str, p: dict, halo: float, tdir: str, stem: str):
                     writers[(i, j)].write_points(ch[s])
                     counts[(i, j)] += int(s.sum())
             done += len(ch)
-            print(f"\r   cutting tiles: {done / 1e6:.0f} / {p['n'] / 1e6:.0f} M points", end="", flush=True)
+            OV["cut"] = done
         for w in writers.values():
             w.close()
-    print()
     keep = []
     for t in tiles:
         if counts[t] == 0:
@@ -164,7 +251,7 @@ def _save(path: str, state: dict) -> None:
     os.replace(tmp, path)
 
 
-def _stream(cmd, tag, env):
+def _stream(cmd, tag, env, on_line=None):
     """Run a child, print its lines with a tile tag; return the exit code."""
     pr = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, bufsize=1)
@@ -172,6 +259,8 @@ def _stream(cmd, tag, env):
         ln = ln.rstrip()
         if ln:
             print(f"[{tag}] {ln}", flush=True)
+            if on_line:
+                on_line(ln)
     return pr.wait()
 
 
@@ -186,6 +275,12 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     if done:
         print(f"   skipping {len(done)} tiles finished before: {sorted(done)}", flush=True)
     todo = [it for it in tiles if it[0] not in done]
+    for t, _, cnt in tiles:
+        fin = 1.0 if t in done else 0.0
+        OV["tiles"][t] = {"cnt": cnt, "cpu": fin, "sptf": 1.0 if (fin or not spt) else 0.0}
+    OV["cpu_pts0"] = sum(v["cnt"] for v in OV["tiles"].values() if v["cpu"] >= 1)
+    OV["jobs"], OV["spt"] = jobs, spt
+    _phase("tiles")
     ready = {t: threading.Event() for t, _, _ in tiles}
     spt_failed = set()
     base = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
@@ -196,9 +291,20 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     prog["pts0"] = prog["pts"]
 
     def gpu():
-        for t, path, _ in todo:
-            rc = _stream([sys.executable, "-m", "tools.classify", path, "--spt", "--spt-only", "--copy-to", ""],
-                         f"SPT {t[0]},{t[1]}", base)
+        for t, path, cnt in todo:
+            ts = time.time()
+
+            def on_spt(ln, t=t):
+                if "SPT (DALES)" in ln and OV["tiles"][t]["sptf"] < 0.3:
+                    OV["tiles"][t]["sptf"] = 0.3
+                m = _SPT.search(ln)
+                if m and int(m.group(2)):
+                    OV["tiles"][t]["sptf"] = max(OV["tiles"][t]["sptf"], 0.3 + 0.7 * min(int(m.group(1)) / int(m.group(2)), 0.99))
+            rc = _stream([sys.executable, "-m", "tools.classify", path, "--spt", "--spt-only", "--copy-to", "",
+                          "--beat", "30"], f"SPT {t[0]},{t[1]}", base, on_spt)
+            OV["tiles"][t]["sptf"] = 1.0
+            OV["spt_time"] += time.time() - ts
+            OV["spt_pts"] += cnt
             if rc != 0:
                 spt_failed.add(t)
             ready[t].set()
@@ -213,7 +319,15 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
         t, path, cnt = item
         ready[t].wait()
         tag = f"tile {t[0]},{t[1]}"
-        rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", ""], tag, cpu_env)
+        if OV["cpu_t0"] is None:
+            OV["cpu_t0"] = time.time()
+
+        def on_cpu(ln, t=t):
+            m = _PCT.search(ln)
+            if m:
+                OV["tiles"][t]["cpu"] = max(OV["tiles"][t]["cpu"], min(int(m.group(1)) / 100.0, 0.99))
+        rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", "", "--beat", "30"], tag, cpu_env, on_cpu)
+        OV["tiles"][t]["cpu"] = 1.0
         summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
         if rc != 0 or not os.path.exists(summ):
             raise RuntimeError(f"tile {t} failed (exit {rc})")
@@ -253,6 +367,9 @@ def main() -> None:
     print(f"{stem}: tiled run | {os.cpu_count()} cores, RAM free {avail:.0f} GB | {a.jobs} tiles on the CPU at once"
           f"{' + SPT on the GPU alongside' if a.spt else ''} -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
 
+    OV["t0"] = t0
+    OV["jobs"], OV["spt"] = a.jobs, a.spt
+    _th.Thread(target=_ticker, daemon=True).start()
     tdir = os.path.join(C.OUT_ROOT, f"{stem}_tiles")
     os.makedirs(tdir, exist_ok=True)
     ck = os.path.join(tdir, "checkpoint.json")
@@ -269,21 +386,28 @@ def main() -> None:
     else:
         state = {}
     if not state:
+        _phase("planning")
         p = plan(a.las, a.halo, int(cap_m * 1e6))
         print(f"   {p['n']:,} points -> {p['nx']} x {p['ny']} tiles of {p['size']:.0f} m "
               f"(largest tile with overlap {p['worst'] / 1e6:.1f} M points)")
+        _phase("cutting")
+        OV["halo_n"] = 0
         tiles = cut(a.las, p, a.halo, tdir, stem)
         state = {"src_id": src_id, "plan": p, "tiles": [[list(t), path, cnt] for t, path, cnt in tiles], "done": {}}
         _save(ck, state)
         print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far | checkpoint: {ck}")
 
+    OV["n"] = p["n"]
+    OV["halo_n"] = sum(c for _, _, c in tiles)
     results = run_tiles(tiles, a.spt, a.jobs, t0, ck, state)
+    _phase("merging")
 
     print(f"\n########## merging {len(results)} tiles ##########", flush=True)
     ext = os.path.splitext(a.las)[1].lower() or ".laz"
     out_dir = os.path.join(C.OUT_ROOT, stem)
     os.makedirs(out_dir, exist_ok=True)
     out_path, ok, cls = merge(a.las, p, results, os.path.join(out_dir, f"{stem}_v4{ext}"))
+    _phase("done")
     names = {1: "unclassified", 2: "ground", 3: "low veg", 4: "medium veg", 5: "high veg", 6: "building",
              14: "wire", 15: "tower", 20: "fence", 64: "pole"}
     u, c = np.unique(cls, return_counts=True)
