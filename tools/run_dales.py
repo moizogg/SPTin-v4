@@ -265,6 +265,7 @@ def main(argv=None):
     home = os.environ.get("SPTIN_HOME", "")
     base = home or "/content"
     cache = os.path.join(home, "cache") if home else "/content/drive/MyDrive/sptin_cache"
+    cache = os.environ.get("SPTIN_CACHE", "") or cache
     ap.add_argument("--spt-dir", default=os.path.join(base, "superpoint_transformer"))
     ap.add_argument("--ckpt", default=os.path.join(cache, "models", "spt-2_dales.ckpt"))
     ap.add_argument("--out-dir", default=os.path.join(cache, "experts"))

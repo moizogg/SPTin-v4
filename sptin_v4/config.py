@@ -13,6 +13,7 @@ if SPTIN_HOME:
 else:
     OUT_ROOT = "/content/sptin_out"
     CACHE_ROOT = "/content/drive/MyDrive/sptin_cache"
+CACHE_ROOT = os.environ.get("SPTIN_CACHE", "") or CACHE_ROOT   # e.g. a local folder, to keep big caches off Drive
 
 # ---------- general ----------
 CHUNK_POINTS = 2_000_000
