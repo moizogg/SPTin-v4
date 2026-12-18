@@ -291,7 +291,7 @@ VEG_RAMPS = {
     # one-sided: green is strong evidence for plant; not green is only weak evidence against
     # (dry, dusty, autumn and leafless plants are not green)
     "exg_rel": {"airborne_lidar": (0.5, 4.0, -0.2, 1.5),
-                "uav_photogrammetry": (0.5, 4.0, -0.2, 1.5)},
+                "uav_photogrammetry": (0.3, 2.5, 0.0, 1.5)},   # drone: colour never votes against a plant
     "texture": {"airborne_lidar": (1.0, 5.0, -0.3, 1.0),
                 "uav_photogrammetry": (1.0, 5.0, -0.3, 1.0)},
 }
@@ -350,6 +350,10 @@ PAINT_SCORE = -1.0
 VEG_KEEP_CONTRIB = False          # keep per-voter vegetation contributions in reports (diagnostics only)
 VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
 VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
+# "softly green" bar (green_relative: MAD units over roofs + less-green ground). Multan crop: roofs 0%, grey clutter
+# 2%, dull crowns 65%, green crowns 94% above 1.0 (strict is_green: dull crowns 14-30%). Used on drone data for the
+# object green-share rule and to stop SPT voting against such points.
+VEG_SOFT_GREEN = {"uav_photogrammetry": 1.0}
 VEG_OBJ_MIN_GREEN_SHARE = {"uav_photogrammetry": 0.15}   # with RGB: objects with fewer green raised points are not plants (dry/leafless plants then go to class 1)
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
 VEG_OBJ_SMOOTH_M = 3.0            # larger objects: plant-vote share over this window, per cell
