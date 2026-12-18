@@ -341,6 +341,11 @@ CROWN_CHECK = {
     "tile_m": 200.0, "halo_m": 30.0,
     "params": {},              # overrides for tree_referee_v2 DEFAULTS
     "spot_fill": True, "spot_max_m2": 10.0, "spot_ring_veg": 0.8, "spot_ring_m": 1.0, "spot_cell": 0.5,
+    # roof shield + whole-crown decisions (crown_check.tree_objects). Multan crop measurements (1.5 m plane RMS):
+    # roofs 0.013-0.025, crowns 0.09-0.13; surface-direction spread D: roofs ~0.00-0.02, crowns 0.04-0.08
+    "tree_objects": {"enabled": True, "cell": 0.5, "min_hag": 2.0, "roof_rms": 0.04, "close_m": 1.0,
+                     "hole_m2": 36.0, "band_m": 1.5, "min_core_m2": 3.0, "sigma_m": 0.45, "peak_m": 1.5, "min_area": 2.0,
+                     "b_pl1": 0.06, "b_D": 0.025, "b_roofshare": 0.3, "b_green": 0.15, "band_pl1": 0.09},
 }
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
 # Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)

@@ -539,10 +539,98 @@ def _has_echoes(ctx):
     return nr is not None and len(nr) == ctx.n and float(np.mean(nr > 1)) > 0.02
 
 
-def _tile_job(xyz, cls, idx, core, params):
+def tree_objects(xyz, cls, softg, cfg):
+    """Roof shield + whole-crown decisions on one tile (drone data).
+
+    Roof shield: smooth 1.5 m facets (plane RMS <= roof_rms) inside buildings, closed by close_m and with
+    interior holes up to hole_m2 filled, never grown outward: rooftop clutter inside it is locked.
+    Tree objects: watershed basins of the smoothed height model outside the shield; a basin is a crown when
+    it is rough at 1.5 m (median plane RMS >= b_pl1), its surface directions vary (median D >= b_D), it holds
+    few smooth facet cells and (with colour) some mildly green points. Building and unclassified points
+    2 m or more above ground in crown basins become high vegetation; next to the shield only rougher crowns.
+    """
+    from skimage.feature import peak_local_max
+    from skimage.segmentation import watershed
+    cell = float(cfg["cell"])
+    org = xyz[:, :2].min(0) - cell
+    ij = np.floor((xyz[:, :2] - org) / cell).astype(np.int64)
+    nx, ny = int(ij[:, 0].max()) + 2, int(ij[:, 1].max()) + 2
+    fl = ij[:, 1] * nx + ij[:, 0]
+    dsm = np.full(ny * nx, -np.inf)
+    np.maximum.at(dsm, fl, xyz[:, 2])
+    dsm = dsm.reshape(ny, nx)
+    has = np.isfinite(dsm)
+    dd, (iy, ix) = ndimage.distance_transform_edt(~has, return_indices=True)
+    dsm = np.where(has, dsm, dsm[iy, ix])
+    valid = dd <= 3
+    dtm_at, dtm = ground_model(xyz, cls, (2,), cell, org, (ny, nx))
+    ndsm = dsm - dtm
+    hag = xyz[:, 2] - dtm_at(xyz[:, :2])
+    pl1, _, _, _ = gated_surface_fits(dsm, valid, cell, 1.5, half=1)
+    gy, gx = np.gradient(dsm, cell)
+    nn = np.sqrt(gx ** 2 + gy ** 2 + 1)
+    D = 1 - np.sqrt(sum(ndimage.uniform_filter(c, 3) ** 2 for c in (-gx / nn, -gy / nn, 1 / nn)))
+    elev = valid & (ndsm >= cfg["min_hag"])
+    nb = np.bincount(fl[cls == 6], minlength=nx * ny).reshape(ny, nx)
+    nv = np.bincount(fl[np.isin(cls, (3, 4, 5))], minlength=nx * ny).reshape(ny, nx)
+    bldg = (nb > 0) & (nb >= nv)
+    roofc = elev & (np.nan_to_num(pl1, nan=1.0) <= cfg["roof_rms"])
+    R = roofc & ndimage.binary_dilation(bldg)
+    r = max(1, int(round(cfg["close_m"] / cell)))
+    disk = np.hypot(*np.mgrid[-r:r + 1, -r:r + 1]) <= r
+    lock = ndimage.binary_closing(R, structure=disk)
+    holes = ndimage.binary_fill_holes(lock) & ~lock
+    hl, nh = ndimage.label(holes)
+    if nh:
+        ha = np.bincount(hl.ravel()) * cell * cell
+        lock |= (hl > 0) & (ha[hl] <= cfg["hole_m2"])
+    lock &= ndimage.binary_dilation(bldg) | R
+    band = ndimage.binary_dilation(lock, iterations=max(1, int(round(cfg["band_m"] / cell)))) & ~lock
+    mask = elev & ~lock
+    info = {"locked_m2": float(lock.sum() * cell * cell), "basins": 0, "crowns": 0, "to_veg": 0}
+    if not mask.any():
+        return cls, info
+    chm = ndimage.gaussian_filter(np.where(elev, ndsm, 0.0), cfg["sigma_m"] / cell)
+    pk = peak_local_max(np.where(mask, chm, 0), min_distance=max(1, int(round(cfg["peak_m"] / cell))),
+                        labels=mask.astype(int), exclude_border=False)
+    if len(pk) == 0:
+        return cls, info
+    mk = np.zeros(chm.shape, np.int32)
+    mk[pk[:, 0], pk[:, 1]] = np.arange(1, len(pk) + 1)
+    bas = watershed(-chm, mk, mask=mask)
+    nbas = int(bas.max())
+    ids = np.arange(nbas + 1)
+    area = np.bincount(bas.ravel(), minlength=nbas + 1) * cell * cell
+    med1 = np.asarray(ndimage.median(np.nan_to_num(pl1, nan=0.0), bas, ids))
+    medD = np.asarray(ndimage.median(np.nan_to_num(D, nan=0.0), bas, ids))
+    rshare = np.bincount(bas.ravel(), weights=roofc.ravel().astype(float), minlength=nbas + 1) / \
+        np.maximum(area / cell / cell, 1)
+    pb = bas.ravel()[fl]
+    up = hag >= cfg["min_hag"]
+    # a crown needs a body away from the roofs: basins living only in the border band are roof edges/parapets
+    core_area = np.bincount(bas.ravel(), weights=(~band).ravel().astype(float), minlength=nbas + 1) * cell * cell
+    crown = (area >= cfg["min_area"]) & (core_area >= cfg["min_core_m2"]) & (med1 >= cfg["b_pl1"]) & \
+        (medD >= cfg["b_D"]) & (rshare <= cfg["b_roofshare"])
+    if softg is not None:
+        gsh = np.bincount(pb[up], weights=softg[up].astype(float), minlength=nbas + 1) / \
+            np.maximum(np.bincount(pb[up], minlength=nbas + 1), 1)
+        crown &= gsh >= cfg["b_green"]
+    crown[0] = False
+    inband = band.ravel()[fl]
+    flip = crown[pb] & up & np.isin(cls, (6, 1)) & (~inband | (med1[pb] >= cfg["band_pl1"]))
+    out = cls.copy()
+    out[flip] = 5
+    info.update(basins=nbas, crowns=int(crown.sum()), to_veg=int(flip.sum()))
+    return out, info
+
+
+def _tile_job(xyz, cls, idx, core, params, softg=None, tcfg=None):
     try:
         out, info, _ = run(xyz[idx], cls[idx], None, None, mode="referee", sensor="photo",
                            params=params, log=lambda *a, **k: None)
+        if tcfg and tcfg.get("enabled"):
+            out, ti = tree_objects(xyz[idx], out, None if softg is None else softg[idx], tcfg)
+            info["tree_objects"] = ti
     except ValueError:            # tile without ground
         return None
     return idx[core], out[core], info
@@ -567,6 +655,11 @@ def crown_fill(ctx, cls):
     x0, y0 = xyz[:, 0].min(), xyz[:, 1].min()
     tx = np.floor((xyz[:, 0] - x0) / tile).astype(np.int64)
     ty = np.floor((xyz[:, 1] - y0) / tile).astype(np.int64)
+    tcfg = dict(cfg.get("tree_objects", {}))
+    softg = None
+    if tcfg.get("enabled") and ctx.rgb is not None:
+        from sptin_v4.vegetation.veg_engine import soft_green
+        softg = soft_green(ctx)
     flip_cls = np.isin(cls, (6, 1))
     nty = int(ty.max()) + 1
     tiles = np.unique((tx * nty + ty)[flip_cls])
@@ -577,19 +670,23 @@ def crown_fill(ctx, cls):
         sel = np.flatnonzero((xyz[:, 0] >= lo_x) & (xyz[:, 0] < lo_x + tile + 2 * halo) &
                              (xyz[:, 1] >= lo_y) & (xyz[:, 1] < lo_y + tile + 2 * halo))
         core = (tx[sel] == i) & (ty[sel] == j)
-        return _tile_job(xyz, cls, sel, core, params)
+        return _tile_job(xyz, cls, sel, core, params, softg, tcfg)
 
     jobs = list(tiles)
     res = pmap(job, jobs)
     out = cls.copy()
     seeds = 0
+    tob = {"crowns": 0, "to_veg": 0}
     for r in res:
         if r is None:
             continue
         ii, oc, info = r
         out[ii] = oc
         seeds += int(info.get("seeds") or 0)
+        for k in tob:
+            tob[k] += int(info.get("tree_objects", {}).get(k, 0))
     to_veg = (out == 5) & (cls != 5)
+    rep["tree_objects"] = tob if tcfg.get("enabled") else "off"
     rep.update(ran=True, tiles=len(jobs), seeds=seeds,
                building_to_veg=int((to_veg & (cls == 6)).sum()),
                unclassified_to_veg=int((to_veg & (cls == 1)).sum()))
