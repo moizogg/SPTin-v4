@@ -1,6 +1,6 @@
 """A/B test of the AI voters: classify each test area four ways (spt / flair / both / none) and compare.
 
-Runs in the main Colab Python. Everything goes to /content (nothing written to Drive).
+Runs in the PDAL environment; SPT runs in the SPT environment, FLAIR in Colab's own Python. Everything goes to /content (nothing written to Drive).
 
     python -m tools.voter_test swiss=/content/x/swiss.laz tile=/content/x/tile.laz ...
 
@@ -33,6 +33,7 @@ EXPERTS = os.path.join(CACHE, "experts")
 OUT_ROOT = "/content/sptin_out"
 PICS = os.path.join(WORK, "pics")
 SPT_PY = os.environ.get("SPTPY", "/content/spt_env/bin/python")
+FLAIR_PY = os.environ.get("FLAIRPY", "/usr/bin/python3")      # Colab's own Python (has torch)
 CKPT = "/content/drive/MyDrive/sptin_cache/models/spt-2_dales.ckpt"
 MODES = ("spt", "flair", "both", "none")
 
@@ -126,7 +127,7 @@ def flair_probs(area, src):
         return out
     lp = os.path.join(WORK, f"{area}_flair.log")
     n = npoints(src)
-    rc = run([sys.executable, "-m", "tools.run_flair_cache", src, EXPERTS], child_env(), lp,
+    rc = run([FLAIR_PY, "-m", "tools.run_flair_cache", src, EXPERTS], child_env(), lp,
              f"{area} FLAIR on GPU", 20 + 3 * n / 1e6)
     if rc != 0 or not os.path.exists(out):
         print(f"   {area}: FLAIR FAILED (exit {rc})\n{tail(lp)}")
