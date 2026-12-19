@@ -148,7 +148,7 @@ def prepare(area, src, spt, flair):
     jobs = []
     for m in MODES:
         stem = f"{area}_{m}"
-        link(os.path.abspath(src), os.path.join(WORK, stem + ext))
+        link(os.path.realpath(src), os.path.join(WORK, stem + ext))
         for kind, have, want in (("dales", spt, m in ("spt", "both")), ("flair", flair, m in ("flair", "both"))):
             p = os.path.join(EXPERTS, f"{stem}_{kind}_probs_f16.npy")
             if os.path.lexists(p):
@@ -271,6 +271,10 @@ def main(argv):
         raise SystemExit("no test areas found")
     for d in (WORK, EXPERTS, PICS, OUT_ROOT):
         os.makedirs(d, exist_ok=True)
+    for a, p in list(areas.items()):                       # models and caches use the area name
+        dst = os.path.join(WORK, a + Path(p).suffix.lower())
+        link(os.path.abspath(p), dst)
+        areas[a] = dst
     sizes = {a: npoints(p) for a, p in areas.items()}
     for a, p in areas.items():
         print(f"{a}: {sizes[a]:,} points  ({p})")
@@ -333,7 +337,7 @@ def main(argv):
                   f"{g(6):8.1f}% {g(5):8.1f}% {g(1):7.1f}% {bv:>18s} {vb:>18s}")
         trust = find_key(res.get((a, "spt")) or {}, "spt_tree_trust")
         print(f"   tree score on {tree_scores(a, areas[a], spt[a], flair[a])}"
-              + (f" | SPT trusted on this file: {trust.get('trusted')} ({trust.get('share', 0):.0%})" if isinstance(trust, dict) else ""))
+              + (f" | SPT trusted on this file: {trust.get('trusted')} ({trust.get('share') or 0:.0%})" if isinstance(trust, dict) else ""))
         if classes:
             print(f"   picture: {picture(a, areas[a], classes)}")
     print(f"\nall done in {fmt(time.time() - T0)}")
