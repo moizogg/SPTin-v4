@@ -136,7 +136,8 @@ def _write_summary(ctx: PipelineContext, extra: dict) -> None:
                     peak_gb = round(int(line.split()[1]) / 1e6, 2)
     except OSError:
         pass
-    summary = {"input": ctx.in_path, "points": ctx.n, "peak_rss_gb": peak_gb, "modality": ctx.modality, "grid_res_m": ctx.grid.res,
+    from sptin_v4.version import VERSION
+    summary = {"classifier_version": VERSION, "input": ctx.in_path, "points": ctx.n, "peak_rss_gb": peak_gb, "modality": ctx.modality, "grid_res_m": ctx.grid.res,
                "timings_s": ctx.timings, **clean(rep), **clean(extra)}
     with open(os.path.join(ctx.out_dir, "run_summary.json"), "w") as fh:
         json.dump(summary, fh, indent=2, default=str)

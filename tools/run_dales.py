@@ -71,7 +71,14 @@ def _unit_factors(header) -> tuple[float, float]:
 def read_points(path: str, intensity_mode: str, stretch_p99: float = 0.5):
     import laspy
 
-    las = laspy.read(path)
+    kw = {}
+    if str(path).lower().endswith(".laz"):
+        try:
+            if laspy.LazBackend.LazrsParallel.is_available():
+                kw = {"laz_backend": laspy.LazBackend.LazrsParallel}
+        except Exception:  # noqa: BLE001
+            pass
+    las = laspy.read(path, **kw)
     fxy, fz = _unit_factors(las.header)
     x = np.asarray(las.x, dtype=np.float64) * fxy
     y = np.asarray(las.y, dtype=np.float64) * fxy
@@ -258,12 +265,13 @@ def main(argv=None):
     home = os.environ.get("SPTIN_HOME", "")
     base = home or "/content"
     cache = os.path.join(home, "cache") if home else "/content/drive/MyDrive/sptin_cache"
+    cache = os.environ.get("SPTIN_CACHE", "") or cache
     ap.add_argument("--spt-dir", default=os.path.join(base, "superpoint_transformer"))
     ap.add_argument("--ckpt", default=os.path.join(cache, "models", "spt-2_dales.ckpt"))
     ap.add_argument("--out-dir", default=os.path.join(cache, "experts"))
     ap.add_argument("--tile", type=float, default=None, help="core tile side in metres (default: auto from density)")
-    ap.add_argument("--halo", type=float, default=20.0, help="context margin around each tile, metres")
-    ap.add_argument("--target-pts", type=float, default=2.0e6, help="auto tile size aims at this many points per tile incl. halo")
+    ap.add_argument("--halo", type=float, default=float(os.environ.get("SPTIN_SPT_HALO", 20.0)), help="context margin around each tile, metres")
+    ap.add_argument("--target-pts", type=float, default=float(os.environ.get("SPTIN_SPT_TARGET_PTS", 2.0e6)), help="auto tile size aims at this many points per tile incl. halo")
     ap.add_argument("--intensity", choices=["auto", "dales", "stretch", "zero"], default="auto",
                     help="auto = official DALES formula if the file has intensity, else zero")
     ap.add_argument("--stretch-p99", type=float, default=0.5, help="stretch mode: model value given to the file's 99th percentile")

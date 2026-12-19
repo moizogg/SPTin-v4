@@ -55,7 +55,7 @@ class Progress:
         self.done = 0.0
         self.last = -1
 
-    def emit(self, stage: str, pct: float | None = None):
+    def emit(self, stage, pct=None):   # untyped on purpose: pct may be int or float (Cython build)
         p = int(pct if pct is not None else 100.0 * self.done / self.total)
         p = max(self.last, min(p, 100))
         self.last = p
@@ -191,13 +191,8 @@ def main(argv=None) -> int:
             "versions": {"python": platform.python_version(), "numpy": np.__version__,
                          "platform": platform.platform()},
         })
-        try:
-            import subprocess
-            rep["versions"]["classifier"] = subprocess.run(
-                ["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
-                timeout=5).stdout.strip() or None
-        except Exception:  # noqa: BLE001
-            pass
+        from sptin_v4.version import VERSION
+        rep["versions"]["classifier"] = VERSION
         write_report(report_path, rep)
         prog.emit("Done", 100)
         return 0

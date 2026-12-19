@@ -42,3 +42,36 @@ def grid_blocks(H: int, W: int, size: int = 512):
 def chunks(n: int, size: int):
     """(start, end) index ranges covering 0..n."""
     return [(s, min(s + size, n)) for s in range(0, n, size)]
+
+
+def _laz_kw(path: str) -> dict:
+    """LAZ (de)compression on all cores when lazrs is installed (same points, only faster)."""
+    if not str(path).lower().endswith(".laz"):
+        return {}
+    try:
+        import laspy
+        be = laspy.LazBackend.LazrsParallel
+        return {"laz_backend": be} if be.is_available() else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def las_read(path: str):
+    import laspy
+    kw = _laz_kw(path)
+    try:
+        return laspy.read(path, **kw)
+    except Exception:  # noqa: BLE001
+        if not kw:
+            raise
+        return laspy.read(path)
+
+
+def las_write(las, path: str) -> None:
+    kw = _laz_kw(path)
+    try:
+        las.write(path, **kw)
+    except Exception:  # noqa: BLE001
+        if not kw:
+            raise
+        las.write(path)
