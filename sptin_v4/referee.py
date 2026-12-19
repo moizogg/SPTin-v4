@@ -104,11 +104,14 @@ def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
                                      "area_m2": round(float(np.unique(ctx.cell[idx]).size * res2), 1),
                                      "building_score": round(b, 2), "plant_score": round(v_med, 2),
                                      "green_share": round(g_sh, 2), "decision": why})
+    from sptin_v4.vegetation.veg_engine import spt_sure_building
+    sure_bld = spt_sure_building(ctx)          # SPT proven on trees in this file and sure it is roof
+    rep["spt_tree_trust"] = ctx.reports.get("spt_tree_trust")
     # 4) large leafy patches inside building objects (a crown merged with a roof): connected cells whose
     #    building points are clearly plant on average (and green when colour exists), at least
     #    region_min_m2 big. Small scattered plant-like spots (mossy roof cells) stay roof.
     if R.get("region_release", False):
-        rest = np.flatnonzero((lab == C.CLS_BUILDING) & ~release & (ctx.hag >= R["min_hag"]))
+        rest = np.flatnonzero((lab == C.CLS_BUILDING) & ~release & (ctx.hag >= R["min_hag"]) & ~sure_bld)
         if rest.size:
             ncell = ctx.grid.nx * ctx.grid.ny
             cr = ctx.cell[rest]
@@ -153,7 +156,7 @@ def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
     #    dome (median |nz| <= region_max_nz; rooftop equipment is mostly flat on top: ~0.95).
     #    Measured on Multan: crowns scattering 0.02-0.03, nz 0.77-0.86; roofs 0.003-0.005, nz ~0.99.
     if R.get("region_shape", False):
-        rest = np.flatnonzero((lab == C.CLS_BUILDING) & ~release & (ctx.hag >= R["min_hag"]))
+        rest = np.flatnonzero((lab == C.CLS_BUILDING) & ~release & (ctx.hag >= R["min_hag"]) & ~sure_bld)
         if rest.size:
             ncell = ctx.grid.nx * ctx.grid.ny
             cr = ctx.cell[rest]

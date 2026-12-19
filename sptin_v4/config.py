@@ -358,6 +358,10 @@ VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
 # "softly green" bar (green_relative: MAD units over roofs + less-green ground). Multan crop: roofs 0%, grey clutter
 # 2%, dull crowns 65%, green crowns 94% above 1.0 (strict is_green: dull crowns 14-30%). Used on drone data for the
 # object green-share rule and to stop SPT voting against such points.
+# Is SPT reliable on trees in this file? Share of clearly green points >= min_hag above ground that SPT calls
+# vegetation (Multan drone 11%, Swiss drone 90%). When trusted: the referee's patch rules and the crown check
+# never overrule points SPT is >= bld_min sure are building, and soft green does not silence SPT.
+SPT_TRUST = {"min_share": 0.6, "min_points": 2000, "min_hag": 3.0, "bld_min": 0.3}
 VEG_SOFT_GREEN = {"uav_photogrammetry": 1.0}
 VEG_OBJ_MIN_GREEN_SHARE = {"uav_photogrammetry": 0.15}   # with RGB: objects with fewer green raised points are not plants (dry/leafless plants then go to class 1)
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)

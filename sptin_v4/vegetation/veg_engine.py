@@ -86,6 +86,42 @@ def green_relative(ctx: PipelineContext) -> np.ndarray:
     return ((exg - med) / mad).astype(np.float32)
 
 
+def spt_tree_trust(ctx: PipelineContext):
+    """Can SPT be trusted on trees in THIS file? Share of clearly green raised points that SPT itself calls
+    vegetation (Multan drone: 11%, Swiss drone: 90%). None when there is no SPT, no colour or too few points.
+    Cached in ctx.reports["spt_tree_trust"]."""
+    if "spt_tree_trust" in ctx.reports:
+        return ctx.reports["spt_tree_trust"].get("share")
+    T = C.SPT_TRUST
+    rep = {"share": None}
+    pv, pb = ctx.probs.get("dales_veg"), ctx.probs.get("dales_building")
+    if pv is not None and pb is not None and ctx.rgb is not None and "exg" in ctx.feats and ctx.hag is not None:
+        sel = is_green(ctx) & (np.nan_to_num(ctx.hag, nan=-1.0) >= T["min_hag"])
+        rep["points"] = int(sel.sum())
+        if sel.sum() >= T["min_points"]:
+            rep["share"] = round(float(np.mean(pv[sel] > pb[sel])), 3)
+    rep["trusted"] = rep["share"] is not None and rep["share"] >= T["min_share"]
+    ctx.reports["spt_tree_trust"] = rep
+    return rep["share"]
+
+
+def spt_sure_building(ctx: PipelineContext) -> np.ndarray:
+    """Points SPT is sure are building, in a file where SPT has proven reliable on trees: the shape and
+    colour release rules must not overrule these (Swiss pitched tile roofs look rough and tilted)."""
+    m = ctx.feats.get("_spt_sure_bld")
+    if m is not None:
+        return m
+    spt_tree_trust(ctx)
+    pb, pv = ctx.probs.get("dales_building"), ctx.probs.get("dales_veg")
+    if ctx.reports["spt_tree_trust"]["trusted"] and pb is not None:
+        # SPT leans building (more likely building than vegetation, and at least bld_min)
+        m = (np.asarray(pb) >= C.SPT_TRUST["bld_min"]) & (np.asarray(pb) > np.asarray(pv))
+    else:
+        m = np.zeros(ctx.n, bool)
+    ctx.feats["_spt_sure_bld"] = m
+    return m
+
+
 def soft_green(ctx: PipelineContext) -> np.ndarray:
     """Mildly green points (green_relative >= VEG_SOFT_GREEN for the modality), cached. Catches dull and
     shaded crowns that miss the strict is_green bar; roofs and grey clutter stay far below it."""
@@ -93,7 +129,8 @@ def soft_green(ctx: PipelineContext) -> np.ndarray:
     if sg is not None:
         return sg
     bar = C.VEG_SOFT_GREEN.get(ctx.modality) if isinstance(C.VEG_SOFT_GREEN, dict) else None
-    if bar is None or ctx.rgb is None or "exg" not in ctx.feats:
+    spt_tree_trust(ctx)
+    if bar is None or ctx.rgb is None or "exg" not in ctx.feats or ctx.reports["spt_tree_trust"]["trusted"]:
         sg = is_green(ctx)
     else:
         sg = is_green(ctx) | (np.nan_to_num(green_relative(ctx), nan=-1e9) >= bar)
