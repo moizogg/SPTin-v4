@@ -228,10 +228,11 @@ class Flair2DExpert:
         )
         h, w, _ = ortho.shape
 
-        # Standard ImageNet normalization matching smp ResNet34-UNet
-        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-        img_f = (ortho.astype(np.float32) / 255.0 - mean) / std  # (H, W, 3)
+        # FLAIR-INC's own normalisation (model card: per-channel centre-reduce with the train+val
+        # statistics on 8-bit RGB). The ImageNet values used before shifted every pixel.
+        mean = np.array([105.08, 110.87, 101.82], dtype=np.float32)
+        std = np.array([52.17, 45.38, 44.0], dtype=np.float32)
+        img_f = (ortho.astype(np.float32) - mean) / std  # (H, W, 3)
 
         # Pad to at least patch_size and multiple of 32
         ps = cfg.patch_size

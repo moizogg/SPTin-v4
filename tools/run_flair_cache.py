@@ -26,13 +26,19 @@ TILE_M = 300.0
 HALO_M = 32.0
 
 
-def main(in_path: str, cache_dir: str = "/content/drive/MyDrive/sptin_cache/experts") -> str:
+HIDDEN_M = 1.5   # points this far below the top surface of their 0.2 m pixel are hidden from the camera
+
+
+def main(in_path: str, cache_dir: str | None = None) -> str:
     import laspy
 
     from sptinvisualizer.fusion.universal_evidence import CH_BUILDING, CH_VEGETATION
     from sptinvisualizer.models.flair_2d_expert import Flair2DConfig, Flair2DExpert
 
     t0 = time.time()
+    if cache_dir is None:   # the configured cache (SPTIN_CACHE), not Drive by default
+        from sptin_v4 import config as C
+        cache_dir = C.EXPERT_CACHE_DIRS[0]
     stem = Path(in_path).stem
     os.makedirs(cache_dir, exist_ok=True)
     out_path = os.path.join(cache_dir, f"{stem}_flair_probs_f16.npy")
@@ -82,11 +88,20 @@ def main(in_path: str, cache_dir: str = "/content/drive/MyDrive/sptin_cache/expe
             sc = res.class_scores[pos]
             out[core, 0] = sc[:, CH_BUILDING].astype(np.float16)
             out[core, 1] = sc[:, CH_VEGETATION].astype(np.float16)
+            # points hidden under the visible surface (lidar ground and walls under a crown or eave) were
+            # never seen by the camera: they abstain (0.5 = no vote) instead of inheriting the crown's class
+            px = np.floor((xyz[core, :2] - (bx0, by0)) / 0.2).astype(np.int64)
+            key = px[:, 0] * 1_000_003 + px[:, 1]
+            uk, inv = np.unique(key, return_inverse=True)
+            zt = np.full(len(uk), -np.inf)
+            np.maximum.at(zt, inv, xyz[core, 2])
+            hidden = xyz[core, 2] < zt[inv] - HIDDEN_M
+            out[core[hidden]] = 0.5
             print(f"[FLAIR] tile {j * nx + i + 1}/{nx * ny}: {core.size:,} points ({time.time() - t0:.0f}s)", flush=True)
     tmp = out_path + ".tmp.npy"
     np.save(tmp, out)
     os.replace(tmp, out_path)
-    print(f"[FLAIR] saved {out_path} in {time.time() - t0:.0f}s")
+    print(f"[FLAIR] saved {out_path} in {time.time() - t0:.0f}s | mean building {float(out[:, 0].astype(np.float32).mean()):.3f} vegetation {float(out[:, 1].astype(np.float32).mean()):.3f}")
     return out_path
 
 
