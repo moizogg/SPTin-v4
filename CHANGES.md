@@ -2,6 +2,46 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.0
+
+Base: 4.1.0.
+
+**Behaviour**
+
+- Better trees on drone data (photogrammetry without laser echoes). Airborne lidar is not affected: Ouistreham gives exactly the same result as 4.1.0.
+  - Tree crowns merged into a roof are cut out again. Leafy patches and dome-shaped rough patches of 25 m² or more inside a building become vegetation.
+  - Crown check: tree crowns next to clear tree seeds are filled in, including grey and shaded parts. Small building spots ringed by trees become vegetation.
+  - Whole tree crowns are recognised by their shape (rough, curved surface with some green). This works even when the crown is not very green, as in Multan.
+  - Roof protection: large smooth roof surfaces are protected, so none of the above turns real roofs into trees.
+  - Each file now measures how far it can trust the SPT model on trees. Where SPT is reliable (Switzerland, Ouistreham), points it calls building are kept as building, which keeps pitched tile roofs intact. Where it is not (Multan), the geometry and colour rules decide.
+  - Results: Swiss town test area: 21.7% building (4.1.0: 21.5%), with more trees cut out of roofs. Multan: about 2,000 more crown points correctly vegetation; 429 roof-edge points (0.5%) changed on the Multan tile.
+- Faster reading and writing of .laz files, spread over all cores (same points, only faster). This needs the `lazrs` package; without it the classifier reads and writes as before, on one core.
+- `run_summary.json`: class shares are now counted after the last vegetation step, so they match the written file.
+
+**Known open problems (not fixed in this version)**
+
+- Drone data: a few house roofs can get false towers (class 15) and false wires (class 14) along ridges.
+- Drone data: parked cars can come out as fence (class 20).
+- A bridge can come out partly building, partly vegetation. Water comes out as ground.
+
+**Files**
+
+- New: `sptin_v4/vegetation/crown_check.py`
+- Changed:
+  - `sptin_v4/config.py`
+  - `sptin_v4/referee.py`
+  - `sptin_v4/run_v4.py`
+  - `sptin_v4/vegetation/veg_engine.py`
+  - `sptin_v4/parallel.py`
+  - `sptin_v4/io_las.py`
+  - `sptin_v4/io_out.py`
+  - `sptin_v4/version.py`
+- Deleted: none.
+
+**Dependencies:** no new required ones. Optional: the `lazrs` package makes .laz reading and writing use all cores.
+
+**Models, input fields, class codes:** unchanged.
+
 ## 4.1.0
 
 Base: the first viewer-worker hand-over (worker with SPDALES1 / SPDLAB01, offline by default).
