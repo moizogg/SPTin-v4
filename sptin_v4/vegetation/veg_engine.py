@@ -86,6 +86,58 @@ def green_relative(ctx: PipelineContext) -> np.ndarray:
     return ((exg - med) / mad).astype(np.float32)
 
 
+def spt_tree_trust(ctx: PipelineContext):
+    """Can SPT be trusted on trees in THIS file? Share of clearly green raised points that SPT itself calls
+    vegetation (Multan drone: 11%, Swiss drone: 90%). None when there is no SPT, no colour or too few points.
+    Cached in ctx.reports["spt_tree_trust"]."""
+    if "spt_tree_trust" in ctx.reports:
+        return ctx.reports["spt_tree_trust"].get("share")
+    T = C.SPT_TRUST
+    rep = {"share": None}
+    pv, pb = ctx.probs.get("dales_veg"), ctx.probs.get("dales_building")
+    if pv is not None and pb is not None and ctx.rgb is not None and "exg" in ctx.feats and ctx.hag is not None:
+        sel = is_green(ctx) & (np.nan_to_num(ctx.hag, nan=-1.0) >= T["min_hag"])
+        rep["points"] = int(sel.sum())
+        if sel.sum() >= T["min_points"]:
+            rep["share"] = round(float(np.mean(pv[sel] > pb[sel])), 3)
+    rep["trusted"] = rep["share"] is not None and rep["share"] >= T["min_share"]
+    ctx.reports["spt_tree_trust"] = rep
+    return rep["share"]
+
+
+def spt_sure_building(ctx: PipelineContext) -> np.ndarray:
+    """Points SPT is sure are building, in a file where SPT has proven reliable on trees: the shape and
+    colour release rules must not overrule these (Swiss pitched tile roofs look rough and tilted)."""
+    m = ctx.feats.get("_spt_sure_bld")
+    if m is not None:
+        return m
+    spt_tree_trust(ctx)
+    pb, pv = ctx.probs.get("dales_building"), ctx.probs.get("dales_veg")
+    if ctx.reports["spt_tree_trust"]["trusted"] and pb is not None:
+        # SPT leans building (more likely building than vegetation, and at least bld_min)
+        m = (np.asarray(pb) >= C.SPT_TRUST["bld_min"]) & (np.asarray(pb) > np.asarray(pv))
+    else:
+        m = np.zeros(ctx.n, bool)
+    ctx.feats["_spt_sure_bld"] = m
+    return m
+
+
+def soft_green(ctx: PipelineContext) -> np.ndarray:
+    """Mildly green points (green_relative >= VEG_SOFT_GREEN for the modality), cached. Catches dull and
+    shaded crowns that miss the strict is_green bar; roofs and grey clutter stay far below it."""
+    sg = ctx.feats.get("_soft_green")
+    if sg is not None:
+        return sg
+    bar = C.VEG_SOFT_GREEN.get(ctx.modality) if isinstance(C.VEG_SOFT_GREEN, dict) else None
+    spt_tree_trust(ctx)
+    if bar is None or ctx.rgb is None or "exg" not in ctx.feats or ctx.reports["spt_tree_trust"]["trusted"]:
+        sg = is_green(ctx)
+    else:
+        sg = is_green(ctx) | (np.nan_to_num(green_relative(ctx), nan=-1e9) >= bar)
+    ctx.feats["_soft_green"] = sg
+    return sg
+
+
 def paint_score(ctx: PipelineContext) -> np.ndarray | None:
     """Negative vote for strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal).
     Leaves are never that saturated and always show light/shade speckle. NaN = abstain."""
@@ -164,7 +216,8 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "texture": tgt(ramp(f["texture_rel"], VR["texture"][mod])) if "texture_rel" in f else None,
         # SPT may vote for plant on clearly green points but not against them: trained on airborne
         # lidar, it misses low drone hedges that are obviously green (Multan L hedge: green +1.5, SPT -2.0)
-        "dales": tgt(np.where(is_green(ctx), np.maximum(logit(P["dales_veg"]), 0.0), logit(P["dales_veg"])))
+        # (drone data: also mildly green points; SPT calls most drone crowns building)
+        "dales": tgt(np.where(soft_green(ctx), np.maximum(logit(P["dales_veg"]), 0.0), logit(P["dales_veg"])))
         if "dales_veg" in P else None,
         "flair": tgt(logit(P["flair_veg"])) if "flair_veg" in P else None,
         "car": tgt(car_pt),
@@ -258,7 +311,7 @@ def decide_veg_objects(ctx: PipelineContext, tgt: np.ndarray, vt: np.ndarray) ->
     if need and ctx.rgb is not None:
         # with real colour, a plant shows some green: an object with (almost) no green points is a wall,
         # block, pile or junk even when its shape looks rough
-        gsh = np.bincount(r_obj, weights=is_green(ctx)[r_idx].astype(np.float64), minlength=n + 1)[1:]
+        gsh = np.bincount(r_obj, weights=soft_green(ctx)[r_idx].astype(np.float64), minlength=n + 1)[1:]
         gsh = gsh / np.maximum(np.bincount(r_obj, minlength=n + 1)[1:], 1)
         grey = gsh[o] < need
         n_colour = int((dec & grey).sum())
@@ -279,6 +332,9 @@ def finalize_vegetation(ctx: PipelineContext) -> None:
     noise = rem & (hag < C.NOISE_LOW_HAG)
     tgt = rem & ~noise
     veg = decide_veg_objects(ctx, tgt, vt) if C.VEG_OBJECTS_ENABLED else tgt & (vt > 0)
+    forced = ctx.feats.get("referee_plant")
+    if forced is not None:
+        veg |= tgt & forced        # crown patches the referee took out of buildings
     ctx.labels[noise] = C.CLS_UNCLASSIFIED
     ctx.labels[tgt & ~veg] = C.CLS_UNCLASSIFIED
     ctx.labels[veg & (hag < C.VEG_LOW_MAX_HAG)] = C.CLS_LOW_VEG

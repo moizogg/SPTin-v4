@@ -292,7 +292,7 @@ VEG_RAMPS = {
     # one-sided: green is strong evidence for plant; not green is only weak evidence against
     # (dry, dusty, autumn and leafless plants are not green)
     "exg_rel": {"airborne_lidar": (0.5, 4.0, -0.2, 1.5),
-                "uav_photogrammetry": (0.5, 4.0, -0.2, 1.5)},
+                "uav_photogrammetry": (0.3, 2.5, 0.0, 1.5)},   # drone: colour never votes against a plant
     "texture": {"airborne_lidar": (1.0, 5.0, -0.3, 1.0),
                 "uav_photogrammetry": (1.0, 5.0, -0.3, 1.0)},
 }
@@ -320,7 +320,33 @@ REFEREE = {
     # already handled by the roof-surface test in building/edge_refine.py
     "conflict_release": False,
     "conflict_bld_min": 2.0,
+    # large leafy patches inside a building object (crown merged with a roof) are released as a whole
+    "region_release": True,
+    "region_veg_min": 1.5,      # cell's building points: mean plant score at least this ...
+    "region_min_green": 0.6,    # ... and (with colour) at least this share of green points
+    "region_min_m2": 25.0,      # connected patch at least this big (scattered mossy roof cells stay roof)
+    "region_shape": True,       # ... or whatever its colour, a rounded rough skin (red / flowering / dusty crowns)
+    "region_scat_min": 0.012, "region_rough_min": 0.020, "region_min_pts_cell": 3,
+    "region_open_m": 0.5,       # opening radius: removes thin edge strips before the area test (colour patches)
+    "region_smooth_m": 1.5,     # crown-shape patches: share of curved cells over this window >= 0.5
+    "region_max_nz": 0.90,      # crown-shape patches: dome-like tilt (rooftop equipment ~0.95, crowns 0.77-0.86)
     "point_veg_min": 2.5, "conflict_min_share": 0.15,
+}
+# Colour-free crown check after the classes are assembled (sptin_v4/vegetation/crown_check.py). Only for clouds
+# without laser echoes (drone photogrammetry): there SPT calls most crowns building and colour misses dull or
+# red crowns. Crown fill = tree_referee_v2 (strict seed gate, roof-underneath test, grey fill near seeds),
+# its vegetation->building step off. Spot fill = small building patches ringed by vegetation become vegetation.
+CROWN_CHECK = {
+    "enabled": True,
+    "with_echoes": False,      # lidar: off (adds little; its facet step turned hedge tops into building)
+    "tile_m": 200.0, "halo_m": 30.0,
+    "params": {},              # overrides for tree_referee_v2 DEFAULTS
+    "spot_fill": True, "spot_max_m2": 10.0, "spot_ring_veg": 0.8, "spot_ring_m": 1.0, "spot_cell": 0.5,
+    # roof shield + whole-crown decisions (crown_check.tree_objects). Multan crop measurements (1.5 m plane RMS):
+    # roofs 0.013-0.025, crowns 0.09-0.13; surface-direction spread D: roofs ~0.00-0.02, crowns 0.04-0.08
+    "tree_objects": {"enabled": True, "cell": 0.5, "min_hag": 2.0, "roof_rms": 0.04, "close_m": 1.0,
+                     "hole_m2": 36.0, "band_m": 1.5, "min_core_m2": 3.0, "sigma_m": 0.45, "peak_m": 1.5, "min_area": 2.0,
+                     "b_pl1": 0.06, "b_D": 0.025, "b_roofshare": 0.3, "b_green": 0.15, "band_pl1": 0.09},
 }
 VEG_PRIOR = 0.0                   # neutral: a plant needs at least one real plant signal (was +1)
 # Paint / plastic: strongly saturated colour that is flat over ~1 m (tarps, cars, painted metal)
@@ -330,6 +356,14 @@ PAINT_SCORE = -1.0
 VEG_KEEP_CONTRIB = False          # keep per-voter vegetation contributions in reports (diagnostics only)
 VEG_OBJECTS_ENABLED = True        # decide plant / not plant per object (False = per point, the old way)
 VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
+# "softly green" bar (green_relative: MAD units over roofs + less-green ground). Multan crop: roofs 0%, grey clutter
+# 2%, dull crowns 65%, green crowns 94% above 1.0 (strict is_green: dull crowns 14-30%). Used on drone data for the
+# object green-share rule and to stop SPT voting against such points.
+# Is SPT reliable on trees in this file? Share of clearly green points >= min_hag above ground that SPT calls
+# vegetation (Multan drone 11%, Swiss drone 90%). When trusted: the referee's patch rules and the crown check
+# never overrule points SPT is >= bld_min sure are building, and soft green does not silence SPT.
+SPT_TRUST = {"min_share": 0.6, "min_points": 2000, "min_hag": 3.0, "bld_min": 0.3}
+VEG_SOFT_GREEN = {"uav_photogrammetry": 1.0}
 VEG_OBJ_MIN_GREEN_SHARE = {"uav_photogrammetry": 0.15}   # with RGB: objects with fewer green raised points are not plants (dry/leafless plants then go to class 1)
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)
 VEG_OBJ_SMOOTH_M = 3.0            # larger objects: plant-vote share over this window, per cell

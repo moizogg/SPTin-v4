@@ -104,6 +104,10 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         from sptin_v4.cleanup import tidy_unclassified
         tidy_unclassified(ctx)
         cls = assemble(ctx)
+        from sptin_v4.vegetation.crown_check import crown_fill
+        cls = crown_fill(ctx, cls)
+        # class shares for the summary: after the crown check, which runs after assemble()
+        ctx.reports["class_share"] = {int(c): round(float(np.mean(cls == c)), 5) for c in C.ALLOWED_OUTPUT_CLASSES}
     if C.WRITE_DEBUG_PNGS:
         try:
             candidates_overlay(ctx, cands, os.path.join(ctx.out_dir, "buildings_overlay.png"))
