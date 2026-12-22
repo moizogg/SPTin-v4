@@ -38,6 +38,7 @@ PIECE_MAX_M = 5.0      # ... between 1 m and this
 ATTACH_MAX = 0.5
 BELOW_M = 1.5
 BELOW_HALF_W_M = 0.75
+SEEN_MIN_SHARE = 0.05  # a surface is open when more than this share of a step's points lies under it (fewer = stray points)
 
 
 def _side_coords(ctx, sp, pts):
@@ -79,7 +80,8 @@ def measure(ctx, sp, index) -> dict:
             nxt[bb] = dz[m][o][first]
             good &= hit
             if j >= 1:                           # something seen under this step: not a closed surface
-                good[np.unique(b[m][dz[m] < nxt[b[m]] - BELOW_M])] = False
+                under = np.bincount(b[m][dz[m] < nxt[b[m]] - BELOW_M], minlength=nb)
+                good &= under <= SEEN_MIN_SHARE * np.bincount(b[m], minlength=nb)
             prev = nxt
         best = max(best, float(good.mean()))
     # what the surface beside the line is labelled already (undecided / wire points have no say)
