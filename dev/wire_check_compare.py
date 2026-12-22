@@ -163,9 +163,10 @@ def main() -> None:
         print(f"{m:>6}: {rep[m]['wires'].get('spans', 0)} wire spans, {rep[m]['towers'].get('towers', 0)} towers")
     spans = rep["after"]["wire_support"] or []
     if spans:
-        print("every wire span found (attached >= 0.5 = lies on a surface):")
+        print("every wire span found (surface / roof edge = rejected, wire = kept):")
         for s in sorted(spans, key=lambda s: -s["attached"]):
-            print(f"   {s['decision']:>7} | attached {s['attached']:.2f} | building beside {s['building_beside']:.2f} | "
+            print(f"   {s['decision']:>9} | attached {s['attached']:.2f} | building beside {s['building_beside']:.2f} | "
+                  f"line-like {s['linearity']:.2f} | SPT wire {'-' if s['spt_wire'] is None else s['spt_wire']} | "
                   f"{s['length_m']:6.1f} m | at {s['x']:.1f}, {s['y']:.1f}")
         print("cross-sections:")
         for s in sorted(spans, key=lambda s: -s["attached"])[:12]:

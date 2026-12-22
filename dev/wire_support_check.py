@@ -10,7 +10,11 @@ Test: beside the line, on either side, 0.3 m steps out to 1.5 m are checked in e
 (1 m, longer in sparse clouds), on ALL points whatever their label. A piece counts as attached when the
 steps are filled, continuous in height, and hide what is under them: parallel wires close together also
 fill the steps, but the ground shows through them. A span attached along >= ATTACH_MAX of its length is
-not a wire. Too few points = no evidence = the span is kept. ``seen_below`` (share of the length with points well below the line) is report only:
+not a wire. Too few points = no evidence = the span is kept.
+
+Second rule, for roof edges and facade tops (Swiss drone data): dense wall points right under the edge make
+it look open to the first rule. Such a span is dropped when three independent signs agree: what lies beside
+it is mostly building, its own points are not line-like, and SPT does not see wire / pole there. ``seen_below`` (share of the length with points well below the line) is report only:
 over water a real wire has nothing below it either.
 
     python dev/wire_support_check.py <file.las|laz>     # full pipeline with the check, prints every span
@@ -36,6 +40,9 @@ MAX_JUMP_M = 0.9       # height change between neighbouring steps (a 60 degree r
 PIECE_MIN_PTS = 4      # a piece is long enough to expect this many points per step ...
 PIECE_MAX_M = 5.0      # ... between 1 m and this
 ATTACH_MAX = 0.5
+EDGE_MIN_BUILDING = 0.5     # second rule: share of building among the decided points beside the line ...
+EDGE_MAX_LINEARITY = 0.5    # ... median linearity of the points on the line (the 5 Swiss roof edges: 0.34-0.43) ...
+EDGE_MAX_SPT = 0.2          # ... SPT wire / pole on the line (the same 5: 0.00-0.15); without SPT the other two decide
 BELOW_M = 1.5
 BELOW_HALF_W_M = 0.75
 SEEN_MIN_SHARE = 0.05  # a surface is open when more than this share of a step's points lies under it (fewer = stray points)
@@ -87,8 +94,24 @@ def measure(ctx, sp, index) -> dict:
     # what the surface beside the line is labelled already (undecided / wire points have no say)
     lab = ctx.labels[pts[(np.abs(lat) > STEP_M) & (np.abs(dz) <= BELOW_M)]]
     lab = lab[(lab != C.CLS_UNDECIDED) & (lab != C.CLS_WIRE)]
-    return {"attached": round(best, 2), "seen_below": round(below, 2),
-            "building_beside": round(float((lab == C.CLS_BUILDING).mean()), 2) if lab.size else 0.0}
+    on = pts[(np.abs(lat) <= STEP_M) & (np.abs(dz) <= STEP_M)]
+    n_bld = int((lab == C.CLS_BUILDING).sum())
+    # a handful of building points beside a long line says nothing
+    beside = n_bld / lab.size if n_bld >= max(10, 0.1 * on.size) else 0.0
+    st = ctx.probs.get("dales_struct") if ctx.probs else None
+    lin = float(np.median(np.nan_to_num(ctx.feats["linearity"][on]))) if on.size else 1.0
+    spt = float(np.mean(np.nan_to_num(np.asarray(st[on], np.float32)))) if st is not None and on.size else None
+    return {"attached": round(best, 2), "seen_below": round(below, 2), "building_beside": round(beside, 2),
+            "linearity": round(lin, 2), "spt_wire": None if spt is None else round(spt, 2)}
+
+
+def decide(m: dict) -> str:
+    if m["attached"] >= ATTACH_MAX:
+        return "surface"
+    if (m["building_beside"] >= EDGE_MIN_BUILDING and m["linearity"] < EDGE_MAX_LINEARITY
+            and (m["spt_wire"] is None or m["spt_wire"] < EDGE_MAX_SPT)):
+        return "roof edge"
+    return "wire"
 
 
 def profile(ctx, sp, index, half: float = 2.4) -> list[str]:
@@ -136,13 +159,14 @@ def check_spans(ctx) -> None:
     kept, dropped, roof, rep, around = [], [], [], [], []
     for sp in spans:
         m = measure(ctx, sp, index)
-        out = m["attached"] >= ATTACH_MAX
+        verdict = decide(m)
+        out = verdict != "wire"
         (dropped if out else kept).append(sp)
         if out:
             roof.append(m["building_beside"] >= 0.5)
         mid = sp["o"][:2] + sp["c"] + sp["u"] * (sp["smin"] + sp["smax"]) / 2
         rep.append({"x": round(float(mid[0]), 1), "y": round(float(mid[1]), 1),
-                    "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": "surface" if out else "wire",
+                    "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": verdict,
                     "profile": profile(ctx, sp, index)})
         around.append(index.corridor(sp["o"], sp, 4.0, 4.0, 4.0))
     wire = np.flatnonzero(ctx.labels == C.CLS_WIRE)
