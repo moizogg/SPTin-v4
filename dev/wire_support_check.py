@@ -91,6 +91,33 @@ def measure(ctx, sp, index) -> dict:
             "building_beside": round(float((lab == C.CLS_BUILDING).mean()), 2) if lab.size else 0.0}
 
 
+def profile(ctx, sp, index, half: float = 2.4) -> list[str]:
+    """Cross-section of a span as text: per 0.3 m step sideways, what lies there (for judging by eye)."""
+    pts = index.corridor(sp["o"], sp, half + 0.5, 0.0, 0.0)
+    s, lat, dz = _side_coords(ctx, sp, pts)
+    ok = (s >= sp["smin"]) & (s <= sp["smax"]) & (np.abs(lat) < half)
+    pts, s, lat, dz = pts[ok], s[ok], lat[ok], dz[ok]
+    nb = max(1, int(np.ceil(sp["smax"] - sp["smin"])))
+    piece = np.minimum((s - sp["smin"]).astype(int), nb - 1)
+    st = ctx.probs.get("dales_struct") if ctx.probs else None
+    on = (np.abs(lat) <= STEP_M) & (np.abs(dz) <= STEP_M)
+    hag = np.nan_to_num(ctx.hag[pts[on]]) if on.any() else np.zeros(1)
+    out = [f"height above ground {np.median(hag):.1f} m | on the line: {int(on.sum())} points, linearity "
+           f"{np.nanmedian(np.nan_to_num(ctx.feats['linearity'][pts[on]])) if on.any() else 0:.2f}, SPT wire/pole "
+           + (f"{np.nanmean(np.asarray(st, np.float32)[pts[on]]):.2f}" if st is not None and on.any() else "-"),
+           "  side m | points | near line height: filled, height | under it >1.5 m: share, of length | building share"]
+    k = np.floor(lat / STEP_M + 0.5).astype(int)
+    for j in range(int(k.min(initial=0)), int(k.max(initial=0)) + 1):
+        m = k == j
+        if not m.any():
+            continue
+        near, under = m & (np.abs(dz) <= BELOW_M), m & (dz < -BELOW_M)
+        out.append(f"  {j * STEP_M:+5.1f}  | {int(m.sum()):>6} | {np.unique(piece[near]).size / nb:5.2f}, "
+                   f"{np.median(dz[near]) if near.any() else float('nan'):+5.2f} m | {under.sum() / m.sum():5.2f}, "
+                   f"{np.unique(piece[under]).size / nb:4.2f} | {(ctx.labels[pts[m]] == C.CLS_BUILDING).mean():4.2f}")
+    return out
+
+
 def _on_span(ctx, sp, pts, slack: float = 0.02) -> np.ndarray:
     s, lat, dz = _side_coords(ctx, sp, pts)
     lo = sp["smin"] - max(sp["walk"][0], C.WIRE_EXTEND_M) - 0.1
@@ -106,7 +133,7 @@ def check_spans(ctx) -> None:
     if not spans:
         return
     index = W._CellIndex(ctx, np.ones(ctx.n, bool))
-    kept, dropped, roof, rep = [], [], [], []
+    kept, dropped, roof, rep, around = [], [], [], [], []
     for sp in spans:
         m = measure(ctx, sp, index)
         out = m["attached"] >= ATTACH_MAX
@@ -115,7 +142,9 @@ def check_spans(ctx) -> None:
             roof.append(m["building_beside"] >= 0.5)
         mid = sp["o"][:2] + sp["c"] + sp["u"] * (sp["smin"] + sp["smax"]) / 2
         rep.append({"x": round(float(mid[0]), 1), "y": round(float(mid[1]), 1),
-                    "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": "surface" if out else "wire"})
+                    "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": "surface" if out else "wire",
+                    "profile": profile(ctx, sp, index)})
+        around.append(index.corridor(sp["o"], sp, 4.0, 4.0, 4.0))
     wire = np.flatnonzero(ctx.labels == C.CLS_WIRE)
     back = np.zeros(wire.size, bool)
     to_roof = np.zeros(wire.size, bool)
@@ -129,6 +158,7 @@ def check_spans(ctx) -> None:
     ctx.labels[wire[back]] = np.where(to_roof[back], C.CLS_BUILDING, C.CLS_UNDECIDED)
     ctx.wire_spans = kept
     ctx.reports["wire_support"] = rep
+    ctx.wire_around = np.unique(np.concatenate(around))     # every point within ~4 m of a span
     ctx.reports["wires"].update(spans=len(kept), points=int((~back).sum()), dropped_spans=len(dropped))
 
 

@@ -77,6 +77,8 @@ def worker(mode: str, path: str, work: str) -> None:
     run_ground(ctx)
     cls = run_pipeline(ctx)
     np.save(os.path.join(work, f"{mode}.npy"), np.asarray(cls, np.uint8))
+    if getattr(ctx, "wire_around", None) is not None:
+        np.save(os.path.join(work, "around.npy"), ctx.wire_around)
     keys = ("wires", "towers", "poles", "wire_support", "tower_candidates", "class_share", "dales_status", "dales_ok")
     rep = {k: ctx.reports.get(k) for k in keys}
     rep["modality"] = ctx.modality
@@ -165,6 +167,12 @@ def main() -> None:
         for s in sorted(spans, key=lambda s: -s["attached"]):
             print(f"   {s['decision']:>7} | attached {s['attached']:.2f} | building beside {s['building_beside']:.2f} | "
                   f"{s['length_m']:6.1f} m | at {s['x']:.1f}, {s['y']:.1f}")
+        print("cross-sections:")
+        for s in sorted(spans, key=lambda s: -s["attached"])[:12]:
+            print(f" * {s['decision']} at {s['x']:.1f}, {s['y']:.1f}: " + "\n".join(s["profile"]))
+    for t in rep["before"]["tower_candidates"] or []:
+        if str(t.get("decision", "")).startswith("tower"):
+            print("before, tower:", t)
     ch = b != f
     moves = {}
     if ch.any():
@@ -183,7 +191,16 @@ def main() -> None:
         for m in ("before", "after"):
             local = write_classified(path, os.path.join(work, f"{stem}_{m}.{C.OUTPUT_EXT}"), cls[m])
             print("saved", shutil.copy2(local, a.out), flush=True)
-    else:
+    if spans:
+        import laspy
+        las = laspy.read(path)
+        idx = np.load(os.path.join(work, "around.npy"))
+        las.points = las.points[idx]
+        las.classification = np.where(b[idx] == 64, 1, b[idx])
+        small = os.path.join(a.out, f"{stem}_wire_surroundings.laz")
+        las.write(small)
+        print(f"points around the wires, with the 'before' classes: {small} ({os.path.getsize(small) / 1e6:.1f} MB)")
+    if not ch.any():
         print("nothing changed, so no LAZ was saved")
     print(f"report: {a.out}/{stem}_wire_check.json", flush=True)
 
