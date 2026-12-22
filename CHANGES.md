@@ -2,6 +2,36 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.1
+
+Base: 4.2.0.
+
+**Behaviour**
+
+- Fixed: false wires (class 14) along roof edges and ridges in drone data, and the false towers (class 15) they caused. Every wire found is now checked before the tower step: a line that lies on a roof, or runs along the top of a facade, is dropped.
+  - Swiss town test area (160 m): 5 false wires and 3 false towers before, none now.
+  - Real power lines unchanged: on two airborne lidar files all 109 wires and 24 towers are kept, with no point changed. Ouistreham and the Multan tile are unchanged too.
+- `run_summary.json`: new entry `wire_support` lists every wire found and why it was kept or dropped. `wires` has a new count, `dropped_spans`.
+- Switch: `WIRE_SUPPORT_ENABLED` in `sptin_v4/config.py`.
+
+**Known open problems (not fixed in this version)**
+
+- Points of the former false towers often come out as vegetation or unclassified instead of building.
+- The wire check has not been tried on real power lines in drone data, or on wires that run close along a building.
+- Drone data: parked cars can come out as fence (class 20).
+- A bridge can come out partly building, partly vegetation. Water comes out as ground.
+
+**Files**
+
+- New: `sptin_v4/wires/wire_support.py`
+- Changed:
+  - `sptin_v4/config.py`
+  - `sptin_v4/wires/wire_engine.py`
+  - `sptin_v4/version.py`
+- Deleted: none.
+
+**Dependencies, models, input fields, class codes:** unchanged.
+
 ## 4.2.0
 
 Base: 4.1.0.

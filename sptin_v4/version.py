@@ -2,4 +2,4 @@
 
 Raise it with every hand-over to the viewer team and add an entry to CHANGES.md.
 """
-VERSION = "4.2.0"
+VERSION = "4.2.1"

@@ -288,6 +288,9 @@ def detect_wires(ctx: PipelineContext) -> None:
     ctx.reports["wires"] = {"spans": len(spans), "points": int(wire.sum()), "candidates": n_cand_all,
                             "length_m": round(float(sum(s["smax"] - s["smin"] for s in spans)), 1)}
     ctx.wire_spans = [{**s, "o": o} for s in spans]
+    if C.WIRE_SUPPORT_ENABLED:
+        from sptin_v4.wires.wire_support import check_spans
+        check_spans(ctx)
     logger.info("Wires: %s", ctx.reports["wires"])
 
 

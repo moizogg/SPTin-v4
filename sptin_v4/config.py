@@ -608,6 +608,21 @@ WIRE_EXTEND_M = 1.0
 WIRE_WALK_GAP_M = 4.0              # walking a wire along its curve past its fitted ends: max gap ...
 WIRE_WALK_MAX_M = 60.0             # ... and max walk length
 
+# --- wire check (sptin_v4/wires/wire_support.py): drops "wires" that are roof lines or facade tops
+WIRE_SUPPORT_ENABLED = True
+WIRE_SUP_STEP_M = 0.3              # steps sideways from the line ...
+WIRE_SUP_STEPS = 4                 # ... 0.3-0.6, 0.6-0.9, 0.9-1.2, 1.2-1.5 m
+WIRE_SUP_MAX_JUMP_M = 0.9          # height change between neighbouring steps (a 60 degree roof: 0.52 m on average)
+WIRE_SUP_PIECE_MIN_PTS = 4         # a piece of the line is long enough to expect this many points per step ...
+WIRE_SUP_PIECE_MAX_M = 5.0         # ... between 1 m and this
+WIRE_SUP_BELOW_M = 1.5             # "under the surface" = this much lower
+WIRE_SUP_BELOW_HALF_W_M = 0.75     # (report only) seen_below looks this far to both sides
+WIRE_SUP_SEEN_MIN_SHARE = 0.05     # open surface: more than this share of a step's points lies under it (fewer = stray points)
+WIRE_SUP_ATTACH_MAX = 0.5          # surface attached along this share of the length: not a wire
+WIRE_EDGE_MIN_BUILDING = 0.5       # roof edge: share of building among the decided points beside the line ...
+WIRE_EDGE_MAX_LINEARITY = 0.5      # ... median linearity of its own points (5 Swiss roof edges 0.34-0.43) ...
+WIRE_EDGE_MAX_SPT = 0.2            # ... and SPT wire / pole on it (same 5: 0.00-0.15); without SPT the other two decide
+
 # --- towers (wire_engine.detect_towers)
 TOWER_ENABLED = True
 TOWER_SEED_HAG = 6.5               # tower seeds: non-green undecided points this high (yard equipment, fences, brush drop away)
