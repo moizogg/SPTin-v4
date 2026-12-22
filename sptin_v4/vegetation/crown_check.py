@@ -698,6 +698,8 @@ def crown_fill(ctx, cls):
     if sure.any():                      # SPT proven on trees here and leaning building: leave these alone
         out[sure] = cls[sure]
     rep["kept_by_spt"] = int(sure.sum())
+    from sptin_v4.building.flat_roofs import claim_house_rim, keep_flat_roofs
+    out = claim_house_rim(ctx, keep_flat_roofs(ctx, cls, out))
     rep["spt_tree_trust"] = ctx.reports.get("spt_tree_trust")
     rep["seconds"] = round(time.time() - t0, 1)
     logger.info("crown check: %s", rep)

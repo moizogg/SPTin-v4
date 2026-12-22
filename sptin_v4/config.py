@@ -273,6 +273,23 @@ PHASE5 = {
 }
 # House parts the building step missed (sptin_v4/building/house_parts.py): drone data with trusted SPT only
 HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
+# Flat roofs / terraces (sptin_v4/building/flat_roofs.py), drone data: a level, smooth, non-green floor is no crown
+FLAT_ROOFS = {
+    "enabled": True,
+    "max_rough": 0.04, "min_nz": 0.95,           # point lies on a smooth, level surface (Swiss terraces; crowns nz 0.77-0.86)
+    "cell_min_pts": 2, "cell_min_share": 0.15,   # a cell belongs to a floor with this many / this share of such points
+    "min_m2": 3.0, "max_level_m": 0.4,           # a floor is at least this big and level to within this (p10-p90)
+    "claim_min_hag_m": 3.0, "touch_m": 0.5,      # undecided floors: this high (vans, sheds stay out) and touching a house
+    "gap_m": 2.5,                                # ... with furniture in gaps up to this wide
+    "keep_min_hag_m": 2.0,                       # crown check: floors it may not turn into vegetation
+    "beside_m": 1.5, "parapet_m": 1.3,           # ... with railings / facades this near, up to this much above the floor
+    # rim of grey points beside a house, only where >= rim_min_green_trees of the vegetation away from houses is green
+    "rim_enabled": True, "rim_min_green_trees": 0.85, "rim_away_m": 4.0,
+    "rim_m": 2.0, "rim_min_hag_m": 2.0,          # this near the house and this high (cars, garden furniture stay out) ...
+    "rim_smooth_m": 0.75, "rim_max_green": 0.35, # ... and at most this share of green points around it
+    "rim_house_open_m": 2.0, "rim_house_min_m2": 25.0,   # a house = building at least this wide and big
+    "rim_tree_m2": 3.0,                          # grey growth this big beyond rim_m is a brown tree: nothing near it is taken
+}
 EDGE_RING_M = 1.0
 ROOF_TOL_M = {"airborne_lidar": 0.30, "uav_photogrammetry": 0.40}
 OVERHANG_ABOVE_M = 0.5

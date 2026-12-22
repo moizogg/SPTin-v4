@@ -101,6 +101,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         run_fences(ctx)
         from sptin_v4.building.house_parts import claim_house_parts
         claim_house_parts(ctx)
+        from sptin_v4.building.flat_roofs import claim_flat_parts
+        claim_flat_parts(ctx)
     with _Timer(ctx, "finalize"):
         finalize_vegetation(ctx)
         from sptin_v4.cleanup import tidy_unclassified
