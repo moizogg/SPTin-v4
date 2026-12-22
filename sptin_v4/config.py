@@ -269,7 +269,10 @@ PHASE5 = {
     "wall_in_m": 1.0, "wall_out_m": 0.2,   # wall corridor: 1 m inside to 0.2 m outside the roof edge
     "wall_min_hag_m": 0.3, "wall_max_nz": 0.6,
     "skin_out_m": 1.0, "skin_min_hag_m": 0.4,   # drone sloped wall skins
+    "skin_all_drone": True,      # wall skins on for all drone data without echoes (False: only below SEE_THROUGH_MIN)
 }
+# House parts the building step missed (sptin_v4/building/house_parts.py): drone data with trusted SPT only
+HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
 EDGE_RING_M = 1.0
 ROOF_TOL_M = {"airborne_lidar": 0.30, "uav_photogrammetry": 0.40}
 OVERHANG_ABOVE_M = 0.5

@@ -197,10 +197,18 @@ def refine_building_points(ctx: PipelineContext) -> None:
     under = (dz < -tol) & infp & (din > P["wall_in_m"]) & ~green & (hag[idx] >= P["wall_min_hag_m"])
 
     # ---------------------------------------------------------------- 4. drone "skin" walls
-    solid = ctx.reports.get("see_through_frac", 1.0) < C.SEE_THROUGH_MIN and not multi
+    # facades seen from the side also lie far below the top surface, so drone data with good walls fails the
+    # see-through test and lost exactly those walls: drone data without echoes always counts as solid here
+    drone = P["skin_all_drone"] and ctx.modality == "uav_photogrammetry"
+    solid = (ctx.reports.get("see_through_frac", 1.0) < C.SEE_THROUGH_MIN or drone) and not multi
     skin = np.zeros(idx.size, bool)
     if solid:
         skin = (~infp) & (dout <= P["skin_out_m"]) & (dz < -tol) & ~green & (hag[idx] >= P["skin_min_hag_m"])
+        # a tree against the wall stays a tree where SPT has proven reliable on trees in this file
+        from sptin_v4.vegetation.veg_engine import spt_tree_trust
+        spt_tree_trust(ctx)
+        if ctx.reports["spt_tree_trust"]["trusted"]:
+            skin &= ~(np.asarray(ctx.probs["dales_veg"])[idx] > np.asarray(ctx.probs["dales_building"])[idx])
 
     is_b = on_roof | (above & keep_above) | wall | under | skin
     if C.PHASE5.get("debug", False):     # per-point reason, for pictures
