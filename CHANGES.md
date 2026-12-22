@@ -2,6 +2,40 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.2
+
+Base: 4.2.1.
+
+**Behaviour**
+
+- Fixed: walls, roof edges and other house parts that came out as vegetation or unclassified in drone data.
+  - Wall points next to a roof now join the house in all drone data. Before, this step switched itself off when facades were visible.
+  - Leftover pieces that touch a house (dormers, roof edges) join it when SPT sees building there and they are not green. This only runs in files where SPT recognises trees reliably.
+  - Swiss town test area (160 m): building points 2.94 M before, 3.53 M now; unclassified 252,000 before, 20,000 now.
+  - Unchanged, no point different: three airborne lidar files (Ouistreham and two with power lines) and the Multan tile.
+- `run_summary.json`: new entry `house_parts` (points and pieces that joined a house, and pieces standing alone that were left as they were).
+- Switches in `sptin_v4/config.py`: `skin_all_drone` in `PHASE5`, and `enabled` in `HOUSE_PARTS`.
+
+**Known open problems (not fixed in this version)**
+
+- Flat-roofed houses in drone data: terraces and light roof borders can still come out as vegetation.
+- A brown or leafless tree touching a wall can lose a few points to the house.
+- The wire check has not been tried on real power lines in drone data, or on wires that run close along a building.
+- Drone data: parked cars can come out as fence (class 20).
+- A bridge can come out partly building, partly vegetation. Water comes out as ground.
+
+**Files**
+
+- New: `sptin_v4/building/house_parts.py`
+- Changed:
+  - `sptin_v4/building/edge_refine.py`
+  - `sptin_v4/config.py`
+  - `sptin_v4/run_v4.py`
+  - `sptin_v4/version.py`
+- Deleted: none.
+
+**Dependencies, models, input fields, class codes:** unchanged.
+
 ## 4.2.1
 
 Base: 4.2.0.
