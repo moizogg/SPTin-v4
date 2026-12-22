@@ -273,6 +273,15 @@ PHASE5 = {
 }
 # House parts the building step missed (sptin_v4/building/house_parts.py): drone data with trusted SPT only
 HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
+# Parked cars (sptin_v4/cars.py), drone data with colour: whole cars -> class 1 before the fence step
+CARS = {
+    "enabled": True, "max_spacing_m": 0.2, "cell_m": 0.2, "min_hag_m": 0.4,
+    "min_len_m": 3.3, "max_len_m": 5.8, "min_wid_m": 1.5, "max_wid_m": 2.6,   # outline of the raised part
+    "min_fill": 0.7,                             # share of its rectangle that is filled
+    "min_top_m": 1.1, "max_top_m": 2.1, "min_median_m": 0.7,
+    "min_clear": 0.6,                            # share of the ring around it with nothing raised
+    "open_m": 1.0,
+}
 # Flat roofs / terraces (sptin_v4/building/flat_roofs.py), drone data: a level, smooth, non-green floor is no crown
 FLAT_ROOFS = {
     "enabled": True,

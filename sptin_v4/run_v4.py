@@ -98,6 +98,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         detect_towers(ctx)
         detect_poles(ctx)
     with _Timer(ctx, "fences"):
+        from sptin_v4.cars import detect_parked_cars
+        detect_parked_cars(ctx)
         run_fences(ctx)
         from sptin_v4.building.house_parts import claim_house_parts
         claim_house_parts(ctx)
