@@ -1,0 +1,160 @@
+"""Standalone experiment: is a fitted wire really hanging, or is it a line on a surface (ridge, eave)?
+
+Changes nothing in the classifier. ``install()`` wraps ``detect_wires`` at run time, so towers, poles and
+all later stages see only the spans that passed; without it the pipeline runs exactly as before.
+
+Why: with no laser echoes nothing is recorded under a roof, so its points pass the open-air test, and a
+line on any plane scores ~3.3 on the isolation test (shell 2.0 m wide / core 0.6 m wide), below the limit of 5.
+
+Test: beside the line, on either side, 0.3 m steps out to 1.5 m are checked in every piece of its length
+(1 m, longer in sparse clouds), on ALL points whatever their label. A piece counts as attached when the
+steps are filled, continuous in height, and hide what is under them: parallel wires close together also
+fill the steps, but the ground shows through them. A span attached along >= ATTACH_MAX of its length is
+not a wire. Too few points = no evidence = the span is kept. ``seen_below`` (share of the length with points well below the line) is report only:
+over water a real wire has nothing below it either.
+
+    python dev/wire_support_check.py <file.las|laz>     # full pipeline with the check, prints every span
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (str(ROOT), str(ROOT / "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from sptin_v4 import config as C  # noqa: E402
+import sptin_v4.wires.wire_engine as W  # noqa: E402
+
+STEP_M = 0.3
+N_STEPS = 4            # 0.3-0.6, 0.6-0.9, 0.9-1.2, 1.2-1.5 m from the line
+MAX_JUMP_M = 0.9       # height change between neighbouring steps (a 60 degree roof changes 0.52 m on average)
+PIECE_MIN_PTS = 4      # a piece is long enough to expect this many points per step ...
+PIECE_MAX_M = 5.0      # ... between 1 m and this
+ATTACH_MAX = 0.5
+BELOW_M = 1.5
+BELOW_HALF_W_M = 0.75
+
+
+def _side_coords(ctx, sp, pts):
+    P = ctx.xyz[pts] - sp["o"]
+    d = P[:, :2] - sp["c"]
+    s = d @ sp["u"]
+    lat = d @ np.array([-sp["u"][1], sp["u"][0]])
+    a2, a1, a0 = sp["poly"]
+    return s, lat, P[:, 2] - (a2 * s * s + a1 * s + a0)
+
+
+def measure(ctx, sp, index) -> dict:
+    """``attached`` (best side) and ``seen_below``, both as shares of the span's pieces."""
+    pts = index.corridor(sp["o"], sp, STEP_M * (N_STEPS + 1) + 0.5, 0.0, 0.0)
+    s, lat, dz = _side_coords(ctx, sp, pts)
+    length = sp["smax"] - sp["smin"]
+    half = STEP_M * (N_STEPS + 1)
+    dens = ((np.abs(lat) <= half) & (s >= sp["smin"]) & (s <= sp["smax"])).sum() / (2 * half * length)
+    piece = float(np.clip(PIECE_MIN_PTS / max(dens * STEP_M, 1e-6), 1.0, PIECE_MAX_M))
+    nb = max(1, int(np.ceil(length / piece)))
+    b = np.floor((s - sp["smin"]) / piece).astype(int)
+    ok = (b >= 0) & (b < nb)
+    pts, s, lat, dz, b = pts[ok], s[ok], lat[ok], dz[ok], b[ok]
+    below = np.unique(b[(np.abs(lat) <= BELOW_HALF_W_M) & (dz <= -BELOW_M)]).size / nb
+    best = 0.0
+    for side in (1, -1):
+        k = np.floor(lat * side / STEP_M).astype(int) - 1
+        good = np.ones(nb, bool)
+        prev = np.zeros(nb)                      # the line itself
+        for j in range(N_STEPS):
+            # surface height in this step: the point closest in height to the previous step
+            m = k == j
+            gap = np.abs(dz[m] - prev[b[m]])
+            o = np.lexsort((gap, b[m]))
+            bb, first = np.unique(b[m][o], return_index=True)
+            hit = np.zeros(nb, bool)
+            hit[bb] = gap[o][first] <= MAX_JUMP_M
+            nxt = prev.copy()
+            nxt[bb] = dz[m][o][first]
+            good &= hit
+            if j >= 1:                           # something seen under this step: not a closed surface
+                good[np.unique(b[m][dz[m] < nxt[b[m]] - BELOW_M])] = False
+            prev = nxt
+        best = max(best, float(good.mean()))
+    # what the surface beside the line is labelled already (undecided / wire points have no say)
+    lab = ctx.labels[pts[(np.abs(lat) > STEP_M) & (np.abs(dz) <= BELOW_M)]]
+    lab = lab[(lab != C.CLS_UNDECIDED) & (lab != C.CLS_WIRE)]
+    return {"attached": round(best, 2), "seen_below": round(below, 2),
+            "building_beside": round(float((lab == C.CLS_BUILDING).mean()), 2) if lab.size else 0.0}
+
+
+def _on_span(ctx, sp, pts, slack: float = 0.02) -> np.ndarray:
+    s, lat, dz = _side_coords(ctx, sp, pts)
+    lo = sp["smin"] - max(sp["walk"][0], C.WIRE_EXTEND_M) - 0.1
+    hi = sp["smax"] + max(sp["walk"][1], C.WIRE_EXTEND_M) + 0.1
+    r = C.WIRE_RECRUIT_M + slack
+    return (np.abs(lat) <= r) & (np.abs(dz) <= r) & (s >= lo) & (s <= hi)
+
+
+def check_spans(ctx) -> None:
+    """After detect_wires: drop attached spans, their points become building when the surface
+    beside them is mostly building, otherwise undecided again (later stages decide)."""
+    spans = getattr(ctx, "wire_spans", None) or []
+    if not spans:
+        return
+    index = W._CellIndex(ctx, np.ones(ctx.n, bool))
+    kept, dropped, roof, rep = [], [], [], []
+    for sp in spans:
+        m = measure(ctx, sp, index)
+        out = m["attached"] >= ATTACH_MAX
+        (dropped if out else kept).append(sp)
+        if out:
+            roof.append(m["building_beside"] >= 0.5)
+        mid = sp["o"][:2] + sp["c"] + sp["u"] * (sp["smin"] + sp["smax"]) / 2
+        rep.append({"x": round(float(mid[0]), 1), "y": round(float(mid[1]), 1),
+                    "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": "surface" if out else "wire"})
+    wire = np.flatnonzero(ctx.labels == C.CLS_WIRE)
+    back = np.zeros(wire.size, bool)
+    to_roof = np.zeros(wire.size, bool)
+    for sp, is_roof in zip(dropped, roof):
+        on = _on_span(ctx, sp, wire)
+        back |= on
+        if is_roof:
+            to_roof |= on
+    for sp in kept:
+        back &= ~_on_span(ctx, sp, wire)
+    ctx.labels[wire[back]] = np.where(to_roof[back], C.CLS_BUILDING, C.CLS_UNDECIDED)
+    ctx.wire_spans = kept
+    ctx.reports["wire_support"] = rep
+    ctx.reports["wires"].update(spans=len(kept), points=int((~back).sum()), dropped_spans=len(dropped))
+
+
+def install() -> None:
+    orig = W.detect_wires
+    if getattr(orig, "_with_support", False):
+        return
+
+    def detect_wires(ctx):
+        orig(ctx)
+        check_spans(ctx)
+    detect_wires._with_support = True
+    W.detect_wires = detect_wires
+
+
+if __name__ == "__main__":
+    import logging
+
+    from sptin_v4.ground_v4 import run_ground
+    from sptin_v4.io_las import read_las
+    from sptin_v4.run_v4 import run_pipeline
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    install()
+    for path in sys.argv[1:]:
+        ctx_ = read_las(path)
+        run_ground(ctx_)
+        run_pipeline(ctx_)
+        print(path)
+        for r_ in ctx_.reports.get("wire_support", []):
+            print("  ", r_)
+        print("  ", {k_: ctx_.reports.get(k_) for k_ in ("wires", "towers", "class_share")})
