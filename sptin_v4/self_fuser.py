@@ -9,7 +9,8 @@ No outside data and no hand labels. The teacher is the part of the file's own re
   look   colour and SPT only
 so a mistake made by colour can be caught by shape and the other way round. The cloud is split into squares and every
 square is judged by models that never saw it. A point changes class only when the evidence is clear.
-Only building <-> vegetation is touched: ground, wires, fences, unclassified points stay as they are.
+Building <-> vegetation is decided point by point. Unclassified and fence points only become building, and only as
+whole blocks at roof height that are wide and shaped like the file's roofs. Ground, wires, towers and poles are never touched.
 """
 from __future__ import annotations
 
@@ -31,7 +32,11 @@ MIN_H = 0.5         # m above ground
 BLOCK = 12.0        # m, squares for the "never saw it" split
 FOLDS = 4
 MAX_TRAIN = 60000   # voxels per class and fold
-VEG, BLD = (3, 4, 5), 6
+VEG, BLD, OTHER = (3, 4, 5), 6, (1, 20)
+BLOCK_H = 2.5       # m, unclassified / fence blocks: at least this high ...
+BLOCK_WIDE = 2.0    # ... and this wide (a wall or fence is a line) ...
+BLOCK_M2 = (4.0, 25.0)   # ... and this big, beside a building / alone (a truck covers about 20)
+BLOCK_SURE = 0.6    # ... with this mean shape score
 P = dict(objective="binary", num_leaves=31, learning_rate=0.08, min_data_in_leaf=200, feature_fraction=0.7,
          bagging_fraction=0.7, bagging_freq=1, lambda_l2=5.0, verbose=-1, seed=0, deterministic=True)
 
@@ -122,7 +127,7 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     xyz = xyz - xyz.min(0)
     rgb = rgb.astype(np.float32) / max(np.percentile(rgb, 99.5), 1) * 255
     hag = height_above_ground(xyz, cls)      # own measure: the pipeline's height is too low where ground sits on a roof
-    use = np.flatnonzero(np.isin(cls, VEG + (BLD,)) & (hag >= MIN_H))
+    use = np.flatnonzero(np.isin(cls, VEG + (BLD,) + OTHER) & (hag >= MIN_H))
     if use.size < 5000:
         rep["skipped"] = "too few raised points"
         return cls.copy(), None, rep
@@ -134,14 +139,16 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     col = np.column_stack([mean(rgb[:, i]) for i in range(3)])
     sp = None if spt is None else np.column_stack([mean(np.nan_to_num(spt[:, i])) for i in range(spt.shape[1])])
     is_b = mean((cls == BLD).astype(np.float32))
+    is_o = mean(np.isin(cls, OTHER).astype(np.float32))
     log(f"{n:,} voxels, {time.time() - t0:.0f} s")
     X1, n1, tree = shape_features(C, H, cnt)
     X2, n2, nb = look_features(col, sp, tree, C)
     log(f"features ready, {time.time() - t0:.0f} s")
     # teacher: class, all neighbours and colour agree
     near = is_b[nb].mean(1)
+    clean = is_o[nb].max(1) == 0                      # unclassified and fence points teach nothing
     green = X2[:, n2.index("excess_green_near")]
-    tb, tv = (is_b > .5) & (near > .97) & (green < 8), (is_b < .5) & (near < .03) & (green > 15)
+    tb, tv = (is_b > .5) & (near > .97) & (green < 8) & clean, (is_b < .5) & (near < .03) & (green > 15) & clean
     rep["teacher_first"] = [int(tb.sum()), int(tv.sum())]
     if min(tb.sum(), tv.sum()) < 2000:
         rep["skipped"] = "too few sure points of one kind to learn from"
@@ -178,8 +185,8 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     pf = 1 / (1 + np.exp(-s))
     new = np.where(pf > sure, 1, np.where(pf < 1 - sure, 0, -1))[inv]
     out = cls.copy()
-    old_b = cls[use] == BLD
-    to_b, to_v = use[(new == 1) & ~old_b], use[(new == 0) & old_b]
+    old_b, old_o = cls[use] == BLD, np.isin(cls[use], OTHER)
+    to_b, to_v = use[(new == 1) & ~old_b & ~old_o], use[(new == 0) & old_b]
     # a new building has to join one or be at least 6 m2 itself (lamp posts, bin lids are not houses)
     c = 0.5
     ij = np.floor(xyz[:, :2] / c).astype(int)
@@ -195,7 +202,31 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     to_b = to_b[keep]
     out[to_b] = BLD
     out[to_v] = np.where(hag[to_v] < C_.VEG_MED_MAX_HAG, 4, 5)
-    rep.update(to_building=len(to_b), to_vegetation=len(to_v), seconds=round(time.time() - t0, 1))
+    # whole unclassified / fence blocks at roof height
+    size = tuple(ij.max(0) + 1)
+    paint = lambda q: np.bincount(ij[q, 0] * size[1] + ij[q, 1], minlength=size[0] * size[1]).reshape(size) > 0
+    q = use[old_o & (hag[use] >= BLOCK_H)]
+    k = int(round(BLOCK_WIDE / c))
+    wide = ndimage.binary_opening(np.pad(ndimage.binary_closing(np.pad(paint(q), 2), np.ones((3, 3))), k), np.ones((k, k)))[k + 2:-k - 2, k + 2:-k - 2]
+    lab, nl = ndimage.label(wide, np.ones((3, 3)))
+    bl = np.zeros(0, np.int64)
+    if nl:
+        pt = use[old_o]
+        l_pt = lab[ij[pt, 0], ij[pt, 1]]
+        m = np.maximum(np.bincount(l_pt, minlength=nl + 1), 1)
+        roofish = np.bincount(l_pt, weights=p1[inv[old_o]], minlength=nl + 1) / m
+        gr = np.bincount(l_pt, weights=green[inv[old_o]], minlength=nl + 1) / m
+        beside = np.zeros(nl + 1, bool)
+        beside[np.unique(lab[ndimage.binary_dilation(paint(np.flatnonzero(out == BLD)), np.ones((3, 3)))])] = True
+        a_m2 = np.bincount(lab.ravel(), minlength=nl + 1) * c * c
+        ok = (a_m2 >= np.where(beside, BLOCK_M2[0], BLOCK_M2[1])) & (roofish >= BLOCK_SURE) & (gr < 15)
+        ok[0] = False
+        bl = pt[ok[l_pt]]
+        out[bl] = BLD
+        rep["blocks"] = [{"x": round(float(np.mean(i[0]) * c), 1), "y": round(float(np.mean(i[1]) * c), 1), "m2": round(float(a_m2[j]), 1),
+                          "shape": round(float(roofish[j]), 2), "taken": bool(ok[j])}
+                         for j in np.argsort(-a_m2[1:])[:15] + 1 for i in [np.nonzero(lab == j)]]
+    rep.update(blocks_to_building=len(bl), to_building=len(to_b), to_vegetation=len(to_v), seconds=round(time.time() - t0, 1))
     return out, {"use": use, "inv": inv, "shape": p1, "look": p2, "final": pf}, rep
 
 
