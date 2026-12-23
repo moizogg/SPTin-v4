@@ -8,7 +8,8 @@ No outside data and no hand labels. The teacher is the part of the file's own re
   shape  geometry and height only
   look   colour and SPT only
 so a mistake made by colour can be caught by shape and the other way round. The cloud is split into squares and every
-square is judged by models that never saw it. A point changes class only when the evidence is clear.
+square is judged by models that never saw it. For yellow, brown and faintly green points a third small model learns
+from the shape scores which of these colours are plants in this file (COLOUR_FROM_SHAPE). A point changes class only when the evidence is clear.
 Building <-> vegetation is decided point by point. Unclassified and fence points only become building, and only as
 whole blocks at roof height that are wide and shaped like the file's roofs. Ground, wires, towers and poles are never touched.
 """
@@ -37,6 +38,7 @@ BLOCK_H = 2.5       # m, unclassified / fence blocks: at least this high ...
 BLOCK_WIDE = 2.0    # ... and this wide (a wall or fence is a line) ...
 BLOCK_M2 = (4.0, 25.0)   # ... and this big, beside a building / alone (a truck covers about 20)
 BLOCK_SURE = 0.6    # ... with this mean shape score
+COLOUR_FROM_SHAPE = True   # unclear colours (yellow, brown, faint green) are learned from shape
 P = dict(objective="binary", num_leaves=31, learning_rate=0.08, min_data_in_leaf=200, feature_fraction=0.7,
          bagging_fraction=0.7, bagging_freq=1, lambda_l2=5.0, verbose=-1, seed=0, deterministic=True)
 
@@ -176,6 +178,20 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     rep["teacher_dropped"] = [int((tb & ~tb2).sum()), int((tv & ~tv2).sum())]
     p1, g1 = learn(X1, tb2, tv2, 150)
     p2, g2 = learn(X2, tb2, tv2, 100)
+    leaf = (green > 15) & (X2[:, n2.index("green_share_near")] >= X2[:, n2.index("red_share_near")])
+    unclear = ~leaf & (green >= 8)
+    if COLOUR_FROM_SHAPE and unclear.any():
+        # yellow, brown and faintly green points: whether that is a plant colour in this file is told by shape, not by
+        # a fixed idea of green. A colour that sits on smooth surfaces here (awning, moss, sheet roof) is not a plant
+        sh = p1[nb].mean(1)
+        lb, lv = (rng.permutation(np.flatnonzero(m & (is_o == 0)))[:4 * MAX_TRAIN] for m in (sh > .9, sh < .1))
+        if min(len(lb), len(lv)) >= 2000:
+            i = np.r_[lb, lv]
+            y = np.r_[np.ones(len(lb)), np.zeros(len(lv))]
+            w = np.r_[np.full(len(lb), .5 / len(lb)), np.full(len(lv), .5 / len(lv))] * len(i)
+            m2 = lgb.train({**P, "num_leaves": 15, "min_data_in_leaf": 100}, lgb.Dataset(X2[i], y, weight=w), 150)
+            p2 = np.where(unclear, m2.predict(X2), p2).astype(np.float32)
+            rep["unclear_colour"] = int(unclear.sum())
     rep["agree_with_teacher"] = {k: [round(float((p[tb2] > .5).mean()), 4), round(float((p[tv2] < .5).mean()), 4)] for k, p in (("shape", p1), ("look", p2))}
     rep["uses_most"] = {"shape": [n1[i] for i in np.argsort(-g1)[:6]], "look": [n2[i] for i in np.argsort(-g2)[:6]]}
     lo = lambda p: np.log(np.clip(p, .02, .98) / np.clip(1 - p, .02, .98))
@@ -194,8 +210,13 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     img[ij[to_b, 0], ij[to_b, 1]] = True
     joined = img.copy()
     joined[ij[cls == BLD, 0], ij[cls == BLD, 1]] = True
-    lab, _ = ndimage.label(joined, np.ones((3, 3)))
+    lab, nj = ndimage.label(joined, np.ones((3, 3)))
     ok = np.bincount(lab.ravel()) * c * c >= 6.0
+    # ... and one standing alone must not be leaf green (trimmed hedges, dense dark crowns)
+    old_there = np.bincount(lab.ravel(), weights=(joined & ~img).ravel(), minlength=nj + 1) > 0
+    l_b = lab[ij[to_b, 0], ij[to_b, 1]]
+    leafy = np.bincount(l_b, weights=leaf[inv[(new == 1) & ~old_b & ~old_o]], minlength=nj + 1) / np.maximum(np.bincount(l_b, minlength=nj + 1), 1)
+    ok &= old_there | (leafy < .5)
     ok[0] = False
     keep = ok[lab[ij[to_b, 0], ij[to_b, 1]]]
     rep["small_ignored"] = int((~keep).sum())

@@ -2,6 +2,16 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.5
+
+Base: 4.2.4. Files: `sptin_v4/self_fuser.py`, `sptin_v4/version.py`. No new dependency.
+
+- Fixed: smooth yellow parts of a building (an awning) came out as high vegetation, because yellow passes the test for green. For yellow, brown and faintly green points the self fuser no longer uses a fixed idea of green: it learns from shape which of these colours are plants in this file. Clearly green points are judged as before.
+- A new building patch found by the self fuser that stands alone must not be mostly leaf green (trimmed hedges, dense crowns).
+- Yellow awning in the test area: 1 % building before, 66 % now. Its edges beside trees can still be vegetation.
+- `run_summary.json`: `self_fuser` has a new entry `unclear_colour` (number of 0.25 m cells judged this way).
+- Switch: `COLOUR_FROM_SHAPE` in `sptin_v4/self_fuser.py`.
+
 ## 4.2.4
 
 Base: 4.2.3. Everything below runs only on drone data (photogrammetry); airborne lidar skips these steps.
