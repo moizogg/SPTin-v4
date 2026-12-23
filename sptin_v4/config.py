@@ -281,7 +281,8 @@ PLANT_PROOF = {
     "sure_green": 0.6, "min_examples": 500,      # trees / buildings the shape model learns from, in the file itself
     "tree_score": 0.6, "tree_min_m2": 5.0,       # a grey patch this tree-like and big stays vegetation (Swiss: trees 0.60-0.84,
     "tree_spt": 0.95,                            # ... or SPT, where reliable, is this sure (trees 0.92-1.0, clutter 0.53-0.90)
-    "piece_m": 5.0,                              # ... house clutter 0.44-0.56); larger patches are judged in pieces
+    "split_m2": 37.5, "around_m": 1.5,           # ... house clutter 0.44-0.56); larger patches: average around each spot
+    "crown_min_m2": 12.0,                        # ... where, in clutter touching a house, a crown is at least this big
     "min_m2": 0.5,                               # smaller grey specks stay as they are
     "touch_m": 0.5, "house_m": 5.0, "house_min_hag_m": 2.0, "above_roof_m": 1.3,   # grey patches that are house parts
 }

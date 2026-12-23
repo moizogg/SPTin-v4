@@ -125,37 +125,51 @@ def require_plant_proof(ctx: PipelineContext, cls: np.ndarray) -> np.ndarray:
     if n == 0:
         rep["ran"] = True
         return cls
-    # long patches are judged piece by piece, so that a brown tree touching a house is not outvoted
-    b = max(1, int(round(K["piece_m"] / res)))
-    big = np.bincount(comp.ravel(), minlength=n + 1) * res * res > K["piece_m"] ** 2 * 1.5
-    r, c = np.indices(shape)
-    piece = np.where(big[comp], (r // b * (shape[1] // b + 1) + c // b + 1), 0)
-    _, pid = np.unique(comp.astype(np.int64) * (int(piece.max()) + 1) + piece, return_inverse=True)
-    pid = pid.reshape(shape)
-    pid = np.where(comp > 0, pid + 1, 0)
-    np_ = int(pid.max()) + 1
-    area = np.bincount(pid.ravel(), minlength=np_) * res * res
+    area = np.bincount(comp.ravel(), minlength=n + 1) * res * res
     gi = np.flatnonzero(grey[up])
-    p_of = pid.ravel()[ctx.cell[up[gi]]]
+    gc = ctx.cell[up[gi]]
+    p_of = comp.ravel()[gc]
     sc = score[inv[gi]]
     fin = np.isfinite(sc)
-    ids = np.arange(np_)
+    ids = np.arange(n + 1)
     med = np.nan_to_num(ndimage.labeled_comprehension(sc[fin], p_of[fin], ids, np.median, float, 0.0))
     hi = ndimage.labeled_comprehension(hag[up[gi]], p_of, ids, lambda v: np.percentile(v, 90), float, 0.0)
-    like = med >= K["tree_score"]
     spt_tree_trust(ctx)
+    pv = None
     if ctx.reports["spt_tree_trust"]["trusted"]:      # SPT proven on this file's trees: its firm "tree" counts too
         pv = np.asarray(ctx.probs["dales_veg"], np.float64)[up[gi]]
-        like |= np.bincount(p_of, weights=pv, minlength=np_) / np.maximum(np.bincount(p_of, minlength=np_), 1) >= K["tree_spt"]
-    is_tree = like & (area >= K["tree_min_m2"]) & (hi >= 2.0)
-    rep["grey_trees_kept"] = int(is_tree.sum())
-    go = (area >= K["min_m2"]) & ~is_tree
-    go[0] = False
+    like = med >= K["tree_score"]
+    if pv is not None:
+        like |= np.bincount(p_of, weights=pv, minlength=n + 1) / np.maximum(np.bincount(p_of, minlength=n + 1), 1) >= K["tree_spt"]
+    is_tree = (like & (area >= K["tree_min_m2"]) & (hi >= 2.0))[comp]
+    # large patches can hold both a brown tree and house clutter: judged by the average around each spot
+    big = area > K["split_m2"]
+    big[0] = False
+    at_house = np.zeros(n + 1, bool)
+    at_house[np.unique(comp[dist <= max(K["touch_m"], 1.5 * res)])] = True
+    at_house[0] = False
+    if big.any():
+        def around(v, ok):
+            use = ok & big[p_of]
+            num = np.bincount(gc[use], weights=v[use], minlength=shape[0] * shape[1]).reshape(shape)
+            den = np.bincount(gc[use], minlength=shape[0] * shape[1]).reshape(shape).astype(float)
+            sig = K["around_m"] / res
+            return ndimage.gaussian_filter(num, sig) / np.maximum(ndimage.gaussian_filter(den, sig), 1e-9)
+        spot = around(sc, fin) >= K["tree_score"]
+        if pv is not None:
+            spot |= around(pv, np.ones(len(gi), bool)) >= K["tree_spt"]
+        crowns, nc = ndimage.label(spot & big[comp], structure=np.ones((3, 3), int))
+        m2 = np.bincount(crowns.ravel(), minlength=nc + 1) * res * res
+        tall = np.zeros(shape[0] * shape[1])
+        np.maximum.at(tall, gc, hag[up[gi]])
+        tall = np.r_[0.0, ndimage.maximum(tall.reshape(shape), crowns, np.arange(1, nc + 1))] if nc else np.zeros(1)
+        need = np.where(at_house[comp], K["crown_min_m2"], K["tree_min_m2"])
+        is_tree = np.where(big[comp], (crowns > 0) & (m2[crowns] >= need) & (tall[crowns] >= 2.0), is_tree)
+    rep["grey_trees_kept"] = int(ndimage.label(is_tree)[1])
+    go = (area >= K["min_m2"])[comp] & (comp > 0) & ~is_tree
 
-    take = grey & go[pid.ravel()[ctx.cell]]
+    take = grey & go.ravel()[ctx.cell]
     # house parts: patch touches a house, the spot reaches up like a wall or railing and not above the roof
-    near = np.zeros(np_, bool)
-    near[np.unique(pid[dist <= max(K["touch_m"], 1.5 * res)])] = True
     top = np.full(shape[0] * shape[1], -np.inf)
     np.maximum.at(top, ctx.cell[bld], ctx.xyz[bld, 2])
     # roof height next to the spot (a cell inside a house may hold no building point itself)
@@ -163,7 +177,7 @@ def require_plant_proof(ctx: PipelineContext, cls: np.ndarray) -> np.ndarray:
     roof_z = top[iy, ix].ravel()[ctx.cell]
     gtop = np.zeros(shape[0] * shape[1])
     np.maximum.at(gtop, ctx.cell[take], hag[take])
-    part = take & near[pid.ravel()[ctx.cell]] & (dist.ravel()[ctx.cell] <= K["house_m"]) \
+    part = take & at_house[comp.ravel()[ctx.cell]] & (dist.ravel()[ctx.cell] <= K["house_m"]) \
         & (gtop[ctx.cell] >= K["house_min_hag_m"]) & (hag >= 0.5) & (ctx.xyz[:, 2] <= roof_z + K["above_roof_m"])
     out = cls.copy()
     out[take] = C.CLS_UNCLASSIFIED
