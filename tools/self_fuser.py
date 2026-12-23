@@ -1,0 +1,209 @@
+"""Second opinion on building / vegetation, learned from the file itself. Standalone: changes nothing in sptin_v4.
+
+    python tools/self_fuser.py cloud.laz --classes classes.npy --out new_classes.npy [--spt spt_probs.npy]
+
+No outside data and no hand labels. The teacher is the part of the file's own result where everything agrees
+(class, colour, SPT when given, all neighbours). Two LightGBM models learn from it, each blind to what the other sees:
+  shape  geometry and height only
+  look   colour and SPT only
+so a mistake made by colour can be caught by shape and the other way round. The cloud is split into squares and every
+square is judged by models that never saw it. A point changes class only when the evidence is clear.
+Only building <-> vegetation is touched: ground, wires, fences, unclassified points stay as they are.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+
+import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+VOX = 0.25          # m, one decision per voxel
+MIN_H = 0.5         # m above ground
+BLOCK = 12.0        # m, squares for the "never saw it" split
+FOLDS = 4
+MAX_TRAIN = 60000   # voxels per class and fold
+VEG, BLD = (3, 4, 5), 6
+P = dict(objective="binary", num_leaves=31, learning_rate=0.08, min_data_in_leaf=200, feature_fraction=0.7,
+         bagging_fraction=0.7, bagging_freq=1, lambda_l2=5.0, verbose=-1, seed=0, deterministic=True)
+
+
+def height_above_ground(xyz, cls, cell=1.0):
+    """Lowest ground point per cell, holes filled from the nearest cells."""
+    g = cls == 2
+    ij = np.floor((xyz[:, :2] - xyz[:, :2].min(0)) / cell).astype(int)
+    shp = tuple(ij.max(0) + 1)
+    if not g.any():
+        raise SystemExit("no ground points (class 2) in the classes given")
+    z = np.full(shp, np.inf)
+    np.minimum.at(z, (ij[g, 0], ij[g, 1]), xyz[g, 2])
+    hole = ~np.isfinite(z)
+    k = ndimage.distance_transform_edt(hole, return_distances=False, return_indices=True)
+    z = z[tuple(k)]
+    soft = ndimage.gaussian_filter(z, 3)
+    z = np.where(hole, soft, z)
+    return xyz[:, 2] - ndimage.map_coordinates(z, ((xyz[:, :2] - xyz[:, :2].min(0)) / cell - 0.5).T, order=1, mode="nearest")
+
+
+def voxels(xyz, use):
+    q = np.floor((xyz[use] - xyz[use].min(0)) / VOX).astype(np.int64)
+    d = q.max(0) + 1
+    _, inv, cnt = np.unique((q[:, 0] * d[1] + q[:, 1]) * d[2] + q[:, 2], return_inverse=True, return_counts=True)
+    return inv.ravel(), cnt
+
+
+def shape_features(C, H, cnt):
+    """Per voxel, at three sizes: how flat, how scattered, which way it faces, and the height picture around it."""
+    F, names = [np.minimum(H, 25)], ["height"]
+    tree = cKDTree(C)
+    for k in (10, 30, 90):
+        ev, nz, off = np.zeros((len(C), 3), np.float32), np.zeros(len(C), np.float32), np.zeros(len(C), np.float32)
+        rad = np.zeros(len(C), np.float32)
+        for a in range(0, len(C), 50000):
+            d, i = tree.query(C[a:a + 50000], k=k, workers=-1)
+            Q = C[i]
+            m = Q.mean(1, keepdims=True)
+            w, v = np.linalg.eigh(np.einsum("nki,nkj->nij", Q - m, Q - m) / k)
+            ev[a:a + 50000] = np.sqrt(np.maximum(w, 0))
+            nz[a:a + 50000] = np.abs(v[:, 2, 0])
+            off[a:a + 50000] = np.abs(np.einsum("ni,ni->n", C[a:a + 50000] - m[:, 0], v[:, :, 0]))
+            rad[a:a + 50000] = d[:, -1]
+        F += [ev[:, 0], ev[:, 0] / (ev[:, 2] + 1e-6), (ev[:, 1] - ev[:, 0]) / (ev[:, 2] + 1e-6), nz, off, rad]
+        names += [f"{n}_{k}" for n in ("rough", "scatter", "planar", "upright", "off_plane", "reach")]
+    c = 0.5
+    ij = np.floor((C[:, :2] - C[:, :2].min(0)) / c).astype(int)
+    shp = tuple(ij.max(0) + 1)
+    top = np.full(shp, 0.0)
+    np.maximum.at(top, (ij[:, 0], ij[:, 1]), H)
+    here = top[ij[:, 0], ij[:, 1]]
+    F += [here - H]
+    names += ["under_top"]
+    lap = np.abs(top - ndimage.median_filter(top, 3))
+    gx, gy = np.gradient(ndimage.median_filter(top, 3), c)
+    for w in (5, 11):
+        for nm, r in (("bumps", ndimage.uniform_filter(lap, w)),
+                      ("level", top - ndimage.uniform_filter(top, w)),
+                      ("spread", ndimage.maximum_filter(top, w) - ndimage.minimum_filter(top, w)),
+                      ("turn", np.sqrt(np.maximum(ndimage.uniform_filter(gx * gx + gy * gy, w)
+                                                  - ndimage.uniform_filter(gx, w) ** 2 - ndimage.uniform_filter(gy, w) ** 2, 0)))):
+            F.append(r[ij[:, 0], ij[:, 1]])
+            names.append(f"{nm}_{w}")
+    return np.column_stack(F).astype(np.float32), names, tree
+
+
+def look_features(rgb, spt, tree, C):
+    s = rgb.sum(1) + 1e-6
+    base = [2 * rgb[:, 1] - rgb[:, 0] - rgb[:, 2], rgb[:, 0] / s, rgb[:, 1] / s, s / 3]
+    names = ["excess_green", "red_share", "green_share", "bright"]
+    if spt is not None:
+        base += [spt[:, i] for i in range(spt.shape[1])]
+        names += [f"spt{i}" for i in range(spt.shape[1])]
+    B = np.column_stack(base).astype(np.float32)
+    _, i = tree.query(C, k=30, workers=-1)
+    M = np.empty_like(B)
+    for j in range(B.shape[1]):
+        M[:, j] = B[i, j].mean(1)
+    sd = np.column_stack([B[i, 0].std(1), B[i, 3].std(1)])
+    return np.column_stack([B, M, sd]).astype(np.float32), names + [n + "_near" for n in names] + ["green_mix", "bright_mix"], i
+
+
+def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
+    import lightgbm as lgb
+    t0 = time.time()
+    rep = {}
+    xyz = xyz - xyz.min(0)
+    rgb = rgb.astype(np.float32) / max(np.percentile(rgb, 99.5), 1) * 255
+    hag = height_above_ground(xyz, cls)
+    use = np.flatnonzero(np.isin(cls, VEG + (BLD,)) & (hag >= MIN_H))
+    inv, cnt = voxels(xyz, use)
+    n = len(cnt)
+    mean = lambda v: np.bincount(inv, weights=v[use].astype(np.float64), minlength=n) / cnt
+    C = np.column_stack([mean(xyz[:, i]) for i in range(3)])
+    H = mean(hag)
+    col = np.column_stack([mean(rgb[:, i]) for i in range(3)])
+    sp = None if spt is None else np.column_stack([mean(np.nan_to_num(spt[:, i])) for i in range(spt.shape[1])])
+    is_b = mean((cls == BLD).astype(np.float32))
+    log(f"{n:,} voxels, {time.time() - t0:.0f} s")
+    X1, n1, tree = shape_features(C, H, cnt)
+    X2, n2, nb = look_features(col, sp, tree, C)
+    log(f"features ready, {time.time() - t0:.0f} s")
+    # teacher: class, all neighbours and colour agree
+    near = is_b[nb].mean(1)
+    green = X2[:, n2.index("excess_green_near")]
+    tb, tv = (is_b > .5) & (near > .97) & (green < 8), (is_b < .5) & (near < .03) & (green > 15)
+    rep["teacher_first"] = [int(tb.sum()), int(tv.sum())]
+    if min(tb.sum(), tv.sum()) < 2000:
+        rep["skipped"] = "too few sure points of one kind to learn from"
+        return cls.copy(), None, rep
+    b = np.floor(C[:, :2] / BLOCK).astype(np.int64)
+    fold = np.random.default_rng(0).permutation(int((b[:, 0].max() + 1) * (b[:, 1].max() + 1)))[b[:, 0] * (b[:, 1].max() + 1) + b[:, 1]] % FOLDS
+    rng = np.random.default_rng(1)
+
+    def learn(X, tb, tv, rounds):
+        p, gain = np.zeros(n, np.float32), 0
+        for f in range(FOLDS):
+            a = [rng.permutation(np.flatnonzero(t & (fold != f)))[:MAX_TRAIN] for t in (tb, tv)]
+            i = np.r_[a[0], a[1]]
+            y = np.r_[np.ones(len(a[0])), np.zeros(len(a[1]))]
+            w = np.where(y > 0, len(y) / 2 / len(a[0]), len(y) / 2 / len(a[1]))
+            m = lgb.train(P, lgb.Dataset(X[i], y, weight=w), rounds)
+            te = np.flatnonzero(fold == f)
+            p[te] = m.predict(X[te])
+            gain = gain + m.feature_importance("gain")
+        return p, gain
+    # first round finds teacher points that shape clearly contradicts; second round learns without them
+    p1, _ = learn(X1, tb, tv, 60)
+    s1 = p1[nb].mean(1)
+    tb2, tv2 = tb & (s1 > .3), tv & (s1 < .7)
+    rep["teacher_dropped"] = [int((tb & ~tb2).sum()), int((tv & ~tv2).sum())]
+    p1, g1 = learn(X1, tb2, tv2, 150)
+    p2, g2 = learn(X2, tb2, tv2, 100)
+    rep["agree_with_teacher"] = {k: [round(float((p[tb2] > .5).mean()), 4), round(float((p[tv2] < .5).mean()), 4)] for k, p in (("shape", p1), ("look", p2))}
+    rep["uses_most"] = {"shape": [n1[i] for i in np.argsort(-g1)[:6]], "look": [n2[i] for i in np.argsort(-g2)[:6]]}
+    lo = lambda p: np.log(np.clip(p, .02, .98) / np.clip(1 - p, .02, .98))
+    s = (lo(p1) + lo(p2)) / 2
+    for _ in range(3):                                # neighbours decide together
+        s = s[nb].mean(1)
+    pf = 1 / (1 + np.exp(-s))
+    new = np.where(pf > sure, 1, np.where(pf < 1 - sure, 0, -1))[inv]
+    out = cls.copy()
+    old_b = cls[use] == BLD
+    to_b, to_v = use[(new == 1) & ~old_b], use[(new == 0) & old_b]
+    # a new building has to join one or be at least 6 m2 itself (lamp posts, bin lids are not houses)
+    c = 0.5
+    ij = np.floor(xyz[:, :2] / c).astype(int)
+    img = np.zeros(tuple(ij.max(0) + 1), bool)
+    img[ij[to_b, 0], ij[to_b, 1]] = True
+    joined = img.copy()
+    joined[ij[cls == BLD, 0], ij[cls == BLD, 1]] = True
+    lab, _ = ndimage.label(joined, np.ones((3, 3)))
+    ok = np.bincount(lab.ravel()) * c * c >= 6.0
+    ok[0] = False
+    keep = ok[lab[ij[to_b, 0], ij[to_b, 1]]]
+    rep["small_ignored"] = int((~keep).sum())
+    to_b = to_b[keep]
+    out[to_b] = BLD
+    out[to_v] = np.where(hag[to_v] < 2.0, 4, 5)
+    rep.update(to_building=len(to_b), to_vegetation=len(to_v), seconds=round(time.time() - t0, 1))
+    return out, {"use": use, "inv": inv, "shape": p1, "look": p2, "final": pf}, rep
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cloud")
+    ap.add_argument("--classes", required=True, help=".npy, one class per point in file order, or a classified las/laz")
+    ap.add_argument("--spt", help=".npy, one row per point")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--sure", type=float, default=0.85)
+    a = ap.parse_args()
+    import laspy
+    las = laspy.read(a.cloud)
+    cl = np.load(a.classes) if a.classes.endswith(".npy") else np.asarray(laspy.read(a.classes).classification)
+    if len(cl) != len(las.points):
+        raise SystemExit("classes and cloud have different numbers of points")
+    res, _, rp = fuse(np.asarray(las.xyz), np.c_[las.red, las.green, las.blue], np.asarray(cl).astype(np.uint8),
+                      np.load(a.spt, mmap_mode="r") if a.spt else None, a.sure)
+    np.save(a.out, res)
+    print(json.dumps(rp, indent=1))
