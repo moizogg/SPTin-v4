@@ -52,7 +52,7 @@ def detect_cars(ctx: PipelineContext) -> None:
     R["car_like"] = car
 
 
-def is_green(ctx: PipelineContext) -> np.ndarray:
+def is_green(ctx: PipelineContext, by_colour_only: bool = False) -> np.ndarray:
     """Clearly green points (exg_rel > POLE_GREEN_EXG or ndvi > POLE_GREEN_NDVI): never steel, wire or paint."""
     f = ctx.feats
     green = np.zeros(ctx.n, bool)
@@ -60,6 +60,8 @@ def is_green(ctx: PipelineContext) -> np.ndarray:
         green |= np.nan_to_num(f["ndvi"], nan=-1.0) > C.POLE_GREEN_NDVI
     if "exg_rel" in f:
         green |= np.nan_to_num(f["exg_rel"], nan=-1e9) > C.POLE_GREEN_EXG
+    if "_not_leaf" in f and not by_colour_only:   # yellow or faint green on a building-like surface (shape_first.py)
+        green &= ~f["_not_leaf"]
     return green
 
 
@@ -97,6 +99,10 @@ def spt_tree_trust(ctx: PipelineContext):
     pv, pb = ctx.probs.get("dales_veg"), ctx.probs.get("dales_building")
     if pv is not None and pb is not None and ctx.rgb is not None and "exg" in ctx.feats and ctx.hag is not None:
         sel = is_green(ctx) & (np.nan_to_num(ctx.hag, nan=-1.0) >= T["min_hag"])
+        # a green roof is no tree: only rough, scattered surfaces count, else one green roof discredits SPT for the file
+        if "scattering" in ctx.feats and "rough" in ctx.rasters:
+            rough = np.nan_to_num(ctx.rasters["rough"].ravel()[ctx.cell], nan=0.0)
+            sel &= (ctx.feats["scattering"] >= T["min_scatter"]) & (rough >= T["min_rough"])
         rep["points"] = int(sel.sum())
         if sel.sum() >= T["min_points"]:
             rep["share"] = round(float(np.mean(pv[sel] > pb[sel])), 3)
@@ -134,6 +140,8 @@ def soft_green(ctx: PipelineContext) -> np.ndarray:
         sg = is_green(ctx)
     else:
         sg = is_green(ctx) | (np.nan_to_num(green_relative(ctx), nan=-1e9) >= bar)
+        if "_not_leaf" in ctx.feats:
+            sg &= ~ctx.feats["_not_leaf"]
     ctx.feats["_soft_green"] = sg
     return sg
 
@@ -193,6 +201,8 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         green = ramp(green_relative(ctx), VR["exg_rel"][mod])
     else:
         green = None
+    if green is not None and "_not_leaf" in f:
+        green = np.where(f["_not_leaf"], np.minimum(green, 0.0), green)      # this colour is no plant colour here
     car_pt = np.where(ctx.grid.sample(R["car_like"], ctx.cell) > 0, C.CAR_SCORE, np.nan).astype(np.float32) \
         if "car_like" in R else None
     sam3_car = None
@@ -209,6 +219,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         and float(np.mean(np.asarray(ctx.number_of_returns) > 1)) >= C.MULTI_RETURN_MIN_SHARE
     ctx.reports["veg_multi_return_used"] = bool(use_mr)
     paint = paint_score(ctx)
+    from sptin_v4.vegetation.shape_first import shape_vote
     scores = {
         "scattering": tgt(ramp(f["scattering"], VR["scattering"][mod])),
         "multi_return": tgt(ramp(f["multi_return"], VR["multi_return"][mod])) if use_mr else None,
@@ -225,6 +236,7 @@ def compute_veg_scores(ctx: PipelineContext) -> None:
         "sam3_car": tgt(sam3_car),
         "dales_struct": tgt(struct),
         "paint": tgt(paint),
+        "shape": tgt(shape_vote(ctx)),
     }
     total, contrib = fuse(scores, weights_for(C.VEG_WEIGHTS, mod), C.VEG_PRIOR)
     if C.VEG_KEEP_CONTRIB:
@@ -306,12 +318,13 @@ def decide_veg_objects(ctx: PipelineContext, tgt: np.ndarray, vt: np.ndarray) ->
     in_obj = obj > 0
     o = obj[in_obj] - 1
     dec = np.where(whole[o], med[o] > 0, cell_veg.ravel()[ctx.cell[in_obj]])
+    from sptin_v4.vegetation.shape_first import sure_plant
     need = C.VEG_OBJ_MIN_GREEN_SHARE.get(ctx.modality) if isinstance(C.VEG_OBJ_MIN_GREEN_SHARE, dict) else None
     n_colour = 0
     if need and ctx.rgb is not None:
         # with real colour, a plant shows some green: an object with (almost) no green points is a wall,
         # block, pile or junk even when its shape looks rough
-        gsh = np.bincount(r_obj, weights=soft_green(ctx)[r_idx].astype(np.float64), minlength=n + 1)[1:]
+        gsh = np.bincount(r_obj, weights=(soft_green(ctx) | sure_plant(ctx))[r_idx].astype(np.float64), minlength=n + 1)[1:]
         gsh = gsh / np.maximum(np.bincount(r_obj, minlength=n + 1)[1:], 1)
         grey = gsh[o] < need
         n_colour = int((dec & grey).sum())

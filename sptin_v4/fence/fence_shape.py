@@ -108,7 +108,7 @@ def run_fences_shape(ctx: PipelineContext) -> pd.DataFrame:
     n_rescued = 0
     if _per(C.FENCE_PLANT_BY_GREEN, mod):
         from sptin_v4.vegetation.veg_engine import is_green
-        plant_pt = is_green(ctx)
+        plant_pt = is_green(ctx, by_colour_only=True)       # green things are no fence, whatever their shape
     else:
         # lidar: a chain-link or mesh fence is see-through, so its shape votes "plant"; where SPT
         # (trained on DALES, which has a fence class) says fence, the plant vote does not count

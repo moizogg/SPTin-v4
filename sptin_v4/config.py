@@ -280,6 +280,9 @@ HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
 # Building / vegetation check learned from the file itself (sptin_v4/self_fuser.py), drone data with colour; needs
 # lightgbm. A point changes only when the evidence is at least this sure.
 SELF_FUSER = {"enabled": True, "sure": 0.85}
+# Shape before colour in the vegetation step (sptin_v4/vegetation/shape_first.py), drone data with colour, needs lightgbm
+SHAPE_FIRST = {"enabled": True, "sure": 0.8, "max_vote": 2.0, "plant_shape": 0.2, "plant_spt": 0.8,
+               "green_roof": 0.9, "tree_share": 0.6, "tree_window_m": 1.5}
 # Vegetation needs local proof (sptin_v4/vegetation/plant_proof.py), drone data with colour
 PLANT_PROOF = {
     "enabled": True,
@@ -373,6 +376,7 @@ VEG_WEIGHTS = {
     "sam3_car":     {"airborne_lidar": 0.8, "uav_photogrammetry": 0.8},
     "texture":      {"airborne_lidar": 0.0, "uav_photogrammetry": 0.5},
     "dales_struct": {"airborne_lidar": 2.0, "uav_photogrammetry": 2.0},
+    "shape":        {"airborne_lidar": 0.0, "uav_photogrammetry": 1.0},
     "paint":        {"airborne_lidar": 1.0, "uav_photogrammetry": 1.0},   # SPT pole/wire: pylons, masts are not plants
 }
 # Building vs vegetation referee (sptin_v4/referee.py): both engines judge every accepted building
@@ -428,7 +432,8 @@ VEG_OBJ_MIN_HAG = 0.5             # points this high form objects
 # Is SPT reliable on trees in this file? Share of clearly green points >= min_hag above ground that SPT calls
 # vegetation (Multan drone 11%, Swiss drone 90%). When trusted: the referee's patch rules and the crown check
 # never overrule points SPT is >= bld_min sure are building, and soft green does not silence SPT.
-SPT_TRUST = {"min_share": 0.6, "min_points": 2000, "min_hag": 3.0, "bld_min": 0.3}
+SPT_TRUST = {"min_share": 0.6, "min_points": 2000, "min_hag": 3.0, "bld_min": 0.3,
+             "min_scatter": 0.03, "min_rough": 0.04}      # only tree-like surfaces are asked (a green roof is not a tree)
 VEG_SOFT_GREEN = {"uav_photogrammetry": 1.0}
 VEG_OBJ_MIN_GREEN_SHARE = {"uav_photogrammetry": 0.15}   # with RGB: objects with fewer green raised points are not plants (dry/leafless plants then go to class 1)
 VEG_OBJ_WHOLE_MAX_M2 = 150.0      # objects up to this footprint get one answer (median vote)

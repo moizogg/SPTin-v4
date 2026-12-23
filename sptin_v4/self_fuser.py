@@ -122,6 +122,28 @@ def look_features(rgb, spt, tree, C):
     return np.column_stack([B, M, sd]).astype(np.float32), names + [n + "_near" for n in names] + ["green_mix", "bright_mix"], i
 
 
+def squares(C):
+    """Which fold each voxel belongs to: the cloud in BLOCK squares, dealt out at random."""
+    b = np.floor(C[:, :2] / BLOCK).astype(np.int64)
+    return np.random.default_rng(0).permutation(int((b[:, 0].max() + 1) * (b[:, 1].max() + 1)))[b[:, 0] * (b[:, 1].max() + 1) + b[:, 1]] % FOLDS
+
+
+def learn(X, tb, tv, rounds, fold, rng):
+    """Building score of every voxel, given by models that never saw its square; and what they used."""
+    import lightgbm as lgb
+    p, gain = np.zeros(len(X), np.float32), 0
+    for f in range(FOLDS):
+        a = [rng.permutation(np.flatnonzero(t & (fold != f)))[:MAX_TRAIN] for t in (tb, tv)]
+        i = np.r_[a[0], a[1]]
+        y = np.r_[np.ones(len(a[0])), np.zeros(len(a[1]))]
+        w = np.where(y > 0, len(y) / 2 / len(a[0]), len(y) / 2 / len(a[1]))
+        m = lgb.train(P, lgb.Dataset(X[i], y, weight=w), rounds)
+        te = np.flatnonzero(fold == f)
+        p[te] = m.predict(X[te])
+        gain = gain + m.feature_importance("gain")
+    return p, gain
+
+
 def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     import lightgbm as lgb
     t0 = time.time()
@@ -155,29 +177,15 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     if min(tb.sum(), tv.sum()) < 2000:
         rep["skipped"] = "too few sure points of one kind to learn from"
         return cls.copy(), None, rep
-    b = np.floor(C[:, :2] / BLOCK).astype(np.int64)
-    fold = np.random.default_rng(0).permutation(int((b[:, 0].max() + 1) * (b[:, 1].max() + 1)))[b[:, 0] * (b[:, 1].max() + 1) + b[:, 1]] % FOLDS
+    fold = squares(C)
     rng = np.random.default_rng(1)
-
-    def learn(X, tb, tv, rounds):
-        p, gain = np.zeros(n, np.float32), 0
-        for f in range(FOLDS):
-            a = [rng.permutation(np.flatnonzero(t & (fold != f)))[:MAX_TRAIN] for t in (tb, tv)]
-            i = np.r_[a[0], a[1]]
-            y = np.r_[np.ones(len(a[0])), np.zeros(len(a[1]))]
-            w = np.where(y > 0, len(y) / 2 / len(a[0]), len(y) / 2 / len(a[1]))
-            m = lgb.train(P, lgb.Dataset(X[i], y, weight=w), rounds)
-            te = np.flatnonzero(fold == f)
-            p[te] = m.predict(X[te])
-            gain = gain + m.feature_importance("gain")
-        return p, gain
     # first round finds teacher points that shape clearly contradicts; second round learns without them
-    p1, _ = learn(X1, tb, tv, 60)
+    p1, _ = learn(X1, tb, tv, 60, fold, rng)
     s1 = p1[nb].mean(1)
     tb2, tv2 = tb & (s1 > .3), tv & (s1 < .7)
     rep["teacher_dropped"] = [int((tb & ~tb2).sum()), int((tv & ~tv2).sum())]
-    p1, g1 = learn(X1, tb2, tv2, 150)
-    p2, g2 = learn(X2, tb2, tv2, 100)
+    p1, g1 = learn(X1, tb2, tv2, 150, fold, rng)
+    p2, g2 = learn(X2, tb2, tv2, 100, fold, rng)
     leaf = (green > 15) & (X2[:, n2.index("green_share_near")] >= X2[:, n2.index("red_share_near")])
     unclear = ~leaf & (green >= 8)
     if COLOUR_FROM_SHAPE and unclear.any():

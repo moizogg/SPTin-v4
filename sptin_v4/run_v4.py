@@ -88,6 +88,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         cands = decide_buildings(ctx, find_candidates(ctx))
         refine_building_points(ctx)
     with _Timer(ctx, "vegetation_scores"):
+        from sptin_v4.vegetation.shape_first import learn_shape
+        learn_shape(ctx)
         detect_cars(ctx)
         compute_veg_scores(ctx)
         from sptin_v4.referee import referee_buildings
