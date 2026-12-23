@@ -148,6 +148,8 @@ def decide_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> pd.DataFrame:
         return cands if cands is not None else pd.DataFrame()
     scores = building_scores(ctx, cands)
     total, contrib = fuse(scores, weights_for(C.BUILDING_WEIGHTS, ctx.modality), C.BUILDING_PRIOR)
+    from sptin_v4.building.grey_blocks import accept_grey_blocks
+    total = accept_grey_blocks(ctx, cands, total)
     out = cands.copy()
     for name, c in contrib.items():
         out[f"w_{name}"] = np.round(c, 3)

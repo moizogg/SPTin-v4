@@ -2,6 +2,28 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.4
+
+Base: 4.2.3. Everything below runs only on drone data (photogrammetry); airborne lidar skips these steps.
+
+**Behaviour**
+
+- Fixed: on hillsides, roofs, terraces and bushes came out as ground, which then also spoiled the building and vegetation classes above them. Where the terrain is steep (12 % or more) the ground filter now also runs with the hill taken out, and only points that pass both ways stay ground. Level patches standing at least 2 m above the ground all around them (roof tops) are taken out as well.
+- Fixed: grey roofs with beams, solar panels or terraces that came out as vegetation. Large, high, smooth blocks without green become building. Runs only where SPT recognises trees reliably and the trees in the file are green.
+- Fixed: red and purple trees that came out as fence are now vegetation, and car-sized objects that came out as fence are now unclassified (class 1).
+- Wires: a line whose points are not line-like and where SPT sees no wire or pole at all is no longer accepted as a wire. Runs only where SPT recognises trees reliably.
+- Swiss hillside test area (160 m, 6.3 M points): ground 2.27 M before, 1.90 M now; building 1.35 M before, 1.50 M now; high vegetation 1.52 M before, 1.82 M now; fence 85,000 before, 43,000 now.
+- Multan tile (flat, checked without SPT): 258 of 419,439 points differ, one car-sized object from fence to unclassified.
+- Ground step takes about 2 to 10 seconds longer on steep files.
+- `run_summary.json`: new entries `steep_ground`, `thick_not_fence` and `grey_blocks`.
+- Switches in `sptin_v4/config.py`: `enabled` in `STEEP_GROUND`, `THICK_NOT_FENCE` and `GREY_BLOCKS`; `WIRE_NO_SIGN_MAX_SPT = -1` switches the wire rule off.
+
+**Known open problems (not fixed in this version)**
+
+- Drone data: small green patches can remain on roofs, mostly at edges and on planted terraces. Houses right on top of a steep ridge can still be partly ground.
+- Garden walls and terrace edges can come out as fence. Cars cut by the edge of the file can still be fence.
+- Vans can come out as building; small garden sheds as vegetation or unclassified.
+
 ## 4.2.3
 
 Base: 4.2.2. Everything below runs only on drone data (photogrammetry); airborne lidar skips these steps.

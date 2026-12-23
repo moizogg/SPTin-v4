@@ -13,6 +13,9 @@ Rule 2, "roof edge": dense wall points right under an edge make it look open to 
 dropped when three independent signs agree: what lies beside it is mostly building, its own points are not
 line-like, and SPT does not see wire / pole there.
 
+Rule 3, "no sign of a wire" (drone data, only where SPT is reliable in this file): the points are not line-like
+and SPT sees no wire or pole at all. Railings and bush tops in one row can pass the curve fit by chance.
+
 Too few points = no evidence = the span is kept.
 """
 from __future__ import annotations
@@ -79,12 +82,15 @@ def measure(ctx, sp, index) -> dict:
             "linearity": round(lin, 2), "spt_wire": None if spt is None else round(spt, 2)}
 
 
-def decide(m: dict) -> str:
+def decide(m: dict, spt_reliable: bool = False) -> str:
     if m["attached"] >= C.WIRE_SUP_ATTACH_MAX:
         return "surface"
     if (m["building_beside"] >= C.WIRE_EDGE_MIN_BUILDING and m["linearity"] < C.WIRE_EDGE_MAX_LINEARITY
             and (m["spt_wire"] is None or m["spt_wire"] < C.WIRE_EDGE_MAX_SPT)):
         return "roof edge"
+    if spt_reliable and m["linearity"] < C.WIRE_EDGE_MAX_LINEARITY and m["spt_wire"] is not None \
+            and m["spt_wire"] < C.WIRE_NO_SIGN_MAX_SPT:
+        return "no sign of a wire"
     return "wire"
 
 
@@ -104,10 +110,15 @@ def check_spans(ctx) -> None:
         return
     from sptin_v4.wires.wire_engine import _CellIndex
     index = _CellIndex(ctx, np.ones(ctx.n, bool))
+    reliable = False
+    if ctx.modality == "uav_photogrammetry":
+        from sptin_v4.vegetation.veg_engine import spt_tree_trust
+        spt_tree_trust(ctx)
+        reliable = bool(ctx.reports["spt_tree_trust"]["trusted"])
     kept, dropped, roof, rep = [], [], [], []
     for sp in spans:
         m = measure(ctx, sp, index)
-        verdict = decide(m)
+        verdict = decide(m, reliable)
         out = verdict != "wire"
         (dropped if out else kept).append(sp)
         if out:

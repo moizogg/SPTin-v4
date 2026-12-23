@@ -105,7 +105,8 @@ def referee_buildings(ctx: PipelineContext, cands: pd.DataFrame) -> None:
                                      "building_score": round(b, 2), "plant_score": round(v_med, 2),
                                      "green_share": round(g_sh, 2), "decision": why})
     from sptin_v4.vegetation.veg_engine import spt_sure_building
-    sure_bld = spt_sure_building(ctx)          # SPT proven on trees in this file and sure it is roof
+    from sptin_v4.building.grey_blocks import in_grey_block
+    sure_bld = spt_sure_building(ctx) | in_grey_block(ctx)          # SPT proven on trees in this file and sure it is roof
     rep["spt_tree_trust"] = ctx.reports.get("spt_tree_trust")
     # 4) large leafy patches inside building objects (a crown merged with a roof): connected cells whose
     #    building points are clearly plant on average (and green when colour exists), at least

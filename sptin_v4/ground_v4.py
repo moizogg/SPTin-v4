@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt, uniform_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, uniform_filter
 
 from sptin_v4 import config as C
 from sptin_v4.context import PipelineContext
@@ -32,11 +32,11 @@ def _import_v33_ground() -> tuple[Any, Any]:
         return run_ground_filtering, GroundFilterConfig
 
 
-def _cached_ground_filtering(ctx, gf_cfg, use_multi_return, compute):
+def _cached_ground_filtering(ctx, gf_cfg, use_multi_return, compute, view=""):
     """Run SMRF/CSF once per (file, settings); later runs (Phase 4, export_hag, ...) load the masks.
 
     Key = file name, size, modification time, point count and every ground setting, so changing a
-    setting or the file recomputes. Stored as packed bits (~3 MB per 22 M points) in GROUND_CACHE_DIR.
+    setting or the file recomputes (``view`` names a changed height, see ``_steep_ground``). Stored as packed bits (~3 MB per 22 M points) in GROUND_CACHE_DIR.
     """
     import dataclasses
     import hashlib
@@ -48,10 +48,12 @@ def _cached_ground_filtering(ctx, gf_cfg, use_multi_return, compute):
         return compute()
     try:
         st = os.stat(ctx.in_path)
-        key = json.dumps({"f": os.path.basename(ctx.in_path), "size": st.st_size, "mtime": int(st.st_mtime),
-                          "n": int(ctx.n), "mr": bool(use_multi_return),
-                          "cfg": dataclasses.asdict(gf_cfg) if dataclasses.is_dataclass(gf_cfg) else repr(gf_cfg)},
-                         sort_keys=True, default=str)
+        what = {"f": os.path.basename(ctx.in_path), "size": st.st_size, "mtime": int(st.st_mtime),
+                "n": int(ctx.n), "mr": bool(use_multi_return),
+                "cfg": dataclasses.asdict(gf_cfg) if dataclasses.is_dataclass(gf_cfg) else repr(gf_cfg)}
+        if view:
+            what["view"] = view
+        key = json.dumps(what, sort_keys=True, default=str)
     except OSError:
         return compute()
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
@@ -105,6 +107,124 @@ def estimate_terrain_slope(xyz: np.ndarray, cell_m: float = 20.0, q: float = 2.0
     g = np.hypot(gx, gy)                     # steepest-direction slope per 2x2 block
     g = g[np.isfinite(g)]
     return float(np.median(g)) if g.size else 0.0
+
+
+def terrain_trend(xyz: np.ndarray, cell_m: float = 20.0, q: float = 2.0, smooth_m: float = 60.0) -> np.ndarray:
+    """Height of the large-scale hill under every point, (N,) float64.
+
+    Low point (2nd percentile) of each 20 m cell -> robust quadratic surface -> plus what is left of the
+    low points, smoothed over 60 m, so that large files with several hills are followed as well.
+    """
+    x, y, z = xyz[:, 0] - xyz[:, 0].min(), xyz[:, 1] - xyz[:, 1].min(), xyz[:, 2]
+    ix, iy = (x / cell_m).astype(np.int64), (y / cell_m).astype(np.int64)
+    nx, ny = int(ix.max()) + 1, int(iy.max()) + 1
+    key = iy * nx + ix
+    order = np.lexsort((z, key))
+    ks, zs = key[order], z[order]
+    starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    counts = np.diff(np.r_[starts, len(ks)])
+    low = np.full(nx * ny, np.nan)
+    low[ks[starts]] = zs[starts + np.minimum((counts * q / 100.0).astype(np.int64), counts - 1)]
+    low = low.reshape(ny, nx)
+    size = max(nx, ny) * cell_m
+
+    def terms(u, v):
+        u, v = u / size, v / size
+        return np.stack([np.ones_like(u), u, v, u * v, u * u, v * v], axis=-1)
+
+    cy, cx = np.nonzero(np.isfinite(low))
+    a, b, w = terms((cx + 0.5) * cell_m, (cy + 0.5) * cell_m), low[cy, cx], np.ones(len(cx))
+    for _ in range(20):                      # low weight for cells that hold no ground at all
+        coef = np.linalg.lstsq(a * w[:, None], b * w, rcond=None)[0]
+        left = b - a @ coef
+        w = 1.0 / np.sqrt(1.0 + (left / (2.0 * (1.48 * np.median(np.abs(left)) + 0.1))) ** 2)
+    rest, have = np.zeros((ny, nx)), np.zeros((ny, nx))
+    rest[cy, cx], have[cy, cx] = left * w, w
+    sig = smooth_m / cell_m
+    rest = gaussian_filter(rest, sig, mode="nearest") / np.maximum(gaussian_filter(have, sig, mode="nearest"), 1e-6)
+    out = np.empty(len(z))
+    for i in range(0, len(z), C.CHUNK_POINTS):
+        j = slice(i, i + C.CHUNK_POINTS)
+        out[j] = terms(x[j], y[j]) @ coef + map_coordinates(
+            rest, [y[j] / cell_m - 0.5, x[j] / cell_m - 0.5], order=1, mode="nearest")
+    return out
+
+
+def _ground_islands(ctx, ground: np.ndarray, S: dict) -> np.ndarray:
+    """Ground points on something one cannot walk onto: a patch whose neighbouring ground, wherever there is
+    any within a few metres, lies clearly lower on every side. Real terraces meet the hill on one side."""
+    from scipy.ndimage import find_objects, label
+    cell = 1.0
+    ij = np.floor((ctx.xyz[:, :2] - ctx.xyz[:, :2].min(0)) / cell).astype(np.int64)
+    ny, nx = int(ij[:, 1].max()) + 1, int(ij[:, 0].max()) + 1
+    flat = ij[:, 1] * nx + ij[:, 0]
+    cnt = np.bincount(flat[ground], minlength=nx * ny)
+    z0 = ctx.xyz[:, 2].min()
+    h = np.where(cnt > 0, np.bincount(flat[ground], weights=ctx.xyz[ground, 2] - z0, minlength=nx * ny)
+                 / np.maximum(cnt, 1), np.nan).reshape(ny, nx)
+    # cells belong together while the step between them is walkable
+    big = np.full((2 * ny - 1, 2 * nx - 1), False)
+    big[::2, ::2] = np.isfinite(h)
+    big[1::2, ::2] = np.abs(np.diff(h, axis=0)) <= 1.0
+    big[::2, 1::2] = np.abs(np.diff(h, axis=1)) <= 1.0
+    lab = label(big)[0][::2, ::2]
+    area = np.bincount(lab.ravel()) * cell * cell
+    bad = np.zeros(len(area), bool)
+    k = int(round(S["island_look_m"] / cell))
+    boxes = find_objects(lab)
+    for i in np.flatnonzero((area >= 1.0) & (area <= S["island_max_m2"])):
+        if i == 0:
+            continue
+        sl = tuple(slice(max(s.start - k, 0), s.stop + k) for s in boxes[i - 1])
+        m = lab[sl] == i
+        dist, (jy, jx) = distance_transform_edt(~m, return_indices=True)
+        # other patches of at least the same size count as the ground to compare with
+        other = (lab[sl] > 0) & ~m & (dist * cell <= S["island_look_m"]) & (area[lab[sl]] >= min(area[i], 50.0))
+        if other.sum() < 8:
+            continue
+        cy, cx = np.nonzero(other)
+        my, mx = np.nonzero(m)
+        turn = np.arctan2(cy - my.mean(), cx - mx.mean())
+        sides = np.unique(np.floor((turn + np.pi) / (np.pi / 4)).astype(int) % 8).size
+        lower = h[sl][jy, jx][other] - h[sl][other] >= S["island_min_m"]
+        bad[i] = sides >= 5 and lower.mean() >= S["island_min_lower"]
+    return bad[lab.ravel()][flat] & ground
+
+
+def _steep_ground(ctx, mask, gf_cfg, run) -> np.ndarray:
+    """Drone data on a hill: take roofs, bushes and trees out of the ground mask.
+
+    A steep file needs a large SMRF slope, and with it a roof or a hedge beside the slope passes as ground.
+    So SMRF runs twice more with the small slope that fits the terrain once the hill itself is taken out:
+    on the real heights (keeps roads cut into the hill) and on the heights without the hill (keeps ridges).
+    A point stays ground when either view agrees. Ground is only removed, never added.
+    """
+    import dataclasses
+
+    S = C.STEEP_GROUND
+    terr = float(ctx.reports.get("terrain_slope", 0.0))
+    if not S["enabled"] or ctx.modality != "uav_photogrammetry" or terr < S["min_terrain_slope"]:
+        return mask
+    flat = ctx.xyz.copy()
+    flat[:, 2] -= terrain_trend(ctx.xyz)
+    slope = max(C.SMRF_SLOPE_FACTOR * estimate_terrain_slope(flat) + C.SMRF_SLOPE_MARGIN, C.SMRF_SLOPE_MIN)
+    if slope >= gf_cfg.smrf_slope:
+        return mask
+    cfg = dataclasses.replace(gf_cfg, smrf_slope=float(slope))
+    keep = np.zeros(ctx.n, bool)
+    for xyz, view in ((ctx.xyz, "real"), (flat, "without_hill")):
+        res = run(cfg, xyz, view)
+        if str(res.backend_used) != "pdal":
+            return mask
+        keep |= np.asarray(res.smrf_mask, bool)
+    out = mask & keep
+    if out.any():
+        out &= ~_ground_islands(ctx, out, S)
+    if not out.any():
+        return mask
+    ctx.reports["steep_ground"] = {"slope": round(slope, 3), "removed_points": int((mask & ~out).sum())}
+    logger.info("Steep ground: %s", ctx.reports["steep_ground"])
+    return out
 
 
 def _choose_grid_res(xy: np.ndarray) -> tuple[float, float]:
@@ -188,15 +308,17 @@ def run_ground(ctx: PipelineContext) -> None:
             smrf_scalar=float(C.SMRF_SCALAR),
             allow_fallback=True,
         )
-        if C.PDAL_EXE:
-            gf_res = _pdal_cli_ground(ctx, gf_cfg, use_multi_return)
-        else:
-            gf_res = _cached_ground_filtering(ctx, gf_cfg, use_multi_return, lambda: run_ground_filtering(
-                ctx.xyz,
+        def run_filter(cfg, xyz, view=""):
+            if C.PDAL_EXE:
+                return _pdal_cli_ground(ctx, cfg, use_multi_return, xyz)
+            return _cached_ground_filtering(ctx, cfg, use_multi_return, lambda: run_ground_filtering(
+                xyz,
                 return_number=ctx.return_number if use_multi_return else None,
                 num_returns=ctx.number_of_returns if use_multi_return else None,
-                config=gf_cfg,
-            ))
+                config=cfg,
+            ), view)
+
+        gf_res = run_filter(gf_cfg, ctx.xyz)
 
         backend_used = str(gf_res.backend_used)
         ctx.reports["ground_backend"] = backend_used
@@ -242,6 +364,9 @@ def run_ground(ctx: PipelineContext) -> None:
         else:
             is_ground = np.zeros(ctx.n, dtype=bool)
 
+        if has_smrf and backend_used == "pdal":
+            is_ground = _steep_ground(ctx, is_ground, gf_cfg, run_filter)
+
         if use_multi_return and ctx.modality == "airborne_lidar":
             rn = np.asarray(ctx.return_number)
             nr = np.asarray(ctx.number_of_returns)
@@ -284,7 +409,7 @@ def run_ground(ctx: PipelineContext) -> None:
     ctx.reports["ground_fraction"] = float(is_ground.mean())
 
 
-def _pdal_cli_ground(ctx, gf_cfg, use_multi_return):
+def _pdal_cli_ground(ctx, gf_cfg, use_multi_return, xyz):
     """SMRF (and CSF when GROUND_METHOD needs it) through the PDAL command line (``pdal.exe pipeline``),
     for the Windows viewer, which ships PDAL as an executable and not as Python bindings.
 
@@ -302,12 +427,12 @@ def _pdal_cli_ground(ctx, gf_cfg, use_multi_return):
     if n >= 2**32:
         raise RuntimeError("too many points for a uint32 row id")
     hdr = laspy.LasHeader(point_format=6, version="1.4")   # extra bytes are only standard in LAS 1.4
-    hdr.offsets = ctx.xyz.min(0)
+    hdr.offsets = xyz.min(0)
     hdr.scales = np.array([0.001, 0.001, 0.001])
     hdr.add_extra_dim(laspy.ExtraBytesParams(name="rowid", type=np.uint32))
     src = os.path.join(scratch, "ground_in.las")
     las = laspy.LasData(hdr)
-    las.x, las.y, las.z = ctx.xyz[:, 0], ctx.xyz[:, 1], ctx.xyz[:, 2]
+    las.x, las.y, las.z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     las.rowid = np.arange(n, dtype=np.uint32)
     las.classification = np.ones(n, np.uint8)
     if use_multi_return:

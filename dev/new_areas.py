@@ -4,7 +4,7 @@
 
 The cloud is read twice: once for a rough 2 m map (height, green, grey), once to cut the pieces in one go.
 Three kinds of place are picked, away from --used and from each other: most houses, most paved ground, most
-trees. Each piece then goes through house_parts_compare.py --fix all (before = 4.2.2, after = 4.2.3), and photo and
+trees. Each piece then goes through house_parts_compare.py --fix hills (before = 4.2.3, after = 4.2.4), and photo and
 classes are drawn in four quarters so that small things can be judged. A line every 10 s.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ os.environ["MPLBACKEND"] = "Agg"
 
 from class_pictures import CLASSES, _render  # noqa: E402
 from sptin_v4 import config as C  # noqa: E402
+from sptin_v4.version import VERSION  # noqa: E402
 
 CELL = 2.0
 
@@ -137,7 +138,7 @@ def quarters(path: str, cls: np.ndarray, name: str, out: str) -> None:
         o = order[(x[order] >= b[0]) & (x[order] < b[2]) & (y[order] >= b[1]) & (y[order] < b[3])]
         photo[((y[o] - b[1]) / px).astype(int), ((x[o] - b[0]) / px).astype(int)] = rgb[o]
         fig, axs = plt.subplots(1, 2, figsize=(22, 12))
-        for ax, im, t in zip(axs, (photo, img), ("photo colours", "4.2.3")):
+        for ax, im, t in zip(axs, (photo, img), ("photo colours", VERSION)):
             ax.imshow(im, origin="lower", extent=(b[0], b[2], b[1], b[3]), interpolation="nearest")
             ax.set_title(f"{name}: {t}", fontsize=15)
         fig.legend(handles=[Patch(color=v[1], label=v[0]) for k, v in CLASSES.items() if k in set(np.unique(cls))],
@@ -168,7 +169,7 @@ def main() -> None:
     cut_all(a.file, areas, folder)
     for i, r in enumerate(areas, 1):
         print(f"\n########## piece {i} of {len(areas)}: {r['name']} ##########", flush=True)
-        cmd = [sys.executable, str(ROOT / "dev/house_parts_compare.py"), "--fix", "all", r["file"], "--out", a.out]
+        cmd = [sys.executable, str(ROOT / "dev/house_parts_compare.py"), "--fix", "hills", r["file"], "--out", a.out]
         code = subprocess.run(cmd + (["--no-spt"] if a.no_spt else []), cwd=str(ROOT)).returncode
         res = os.path.join(C.OUT_ROOT, "house_parts", r["name"], "after.npy")
         if code or not os.path.exists(res):

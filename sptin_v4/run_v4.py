@@ -112,6 +112,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         cls = assemble(ctx)
         from sptin_v4.vegetation.crown_check import crown_fill
         cls = crown_fill(ctx, cls)
+        from sptin_v4.fence.thick_objects import release_thick_objects
+        cls = release_thick_objects(ctx, cls)
         from sptin_v4.vegetation.plant_proof import require_plant_proof
         cls = require_plant_proof(ctx, cls)
         # class shares for the summary: after the crown check, which runs after assemble()

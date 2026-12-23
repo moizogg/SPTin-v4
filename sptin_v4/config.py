@@ -72,6 +72,10 @@ SMRF_SLOPE_FACTOR = 1.5           # slope = clip(factor * terrain_slope + margin
 SMRF_SLOPE_MARGIN = 0.02
 SMRF_SLOPE_MIN = 0.03             # Multan sweep: 0.03 best of 0.15 / 0.08 / 0.05 / 0.03
 SMRF_SLOPE_MAX = 0.30
+# Drone data on a hill: two more SMRF runs with a small slope take roofs and bushes back out of the ground
+# ... and small level islands of "ground" standing this much above the ground all around them (roof tops)
+STEEP_GROUND = {"enabled": True, "min_terrain_slope": 0.12,
+                "island_max_m2": 400.0, "island_min_m": 2.0, "island_look_m": 12.0, "island_min_lower": 0.95}
 SMRF_THRESHOLD = 0.5
 SMRF_SCALAR = 1.25               # extra height tolerance per unit of local slope (PDAL default 1.25)
 
@@ -294,6 +298,23 @@ CARS = {
     "min_top_m": 1.1, "max_top_m": 2.1, "min_median_m": 0.7,
     "min_clear": 0.6,                            # share of the ring around it with nothing raised
     "open_m": 1.0,
+}
+# Large, high, flat, grey candidates are buildings (sptin_v4/building/grey_blocks.py), drone data with colour
+GREY_BLOCKS = {
+    "enabled": True, "min_green_trees": 0.6,     # share of green points on what SPT is sure are trees
+    "min_area_m2": 10.0, "min_height_m": 2.5, "min_width_m": 2.5,
+    "max_exg": 2.0,                              # rejected candidates, Swiss hill: houses -8 to 1.7, plants 5 to 25
+    "min_planar": 0.75, "max_disp": 9.0,
+    "total": 2.0,                                # clearly above DECIDE_CONFIRM
+}
+# Thick objects are no fences (sptin_v4/fence/thick_objects.py), drone data with colour, after the fence step
+THICK_NOT_FENCE = {
+    "enabled": True, "cell_m": 0.25, "min_points": 200,
+    "tree_min_wide_m": 2.4, "tree_min_top_m": 2.3,   # widest spot and height of a red or purple tree
+    "tree_min_red": 0.03, "tree_min_spt": 0.95,      # (red - green) / sum, and SPT's plant share, averaged (Swiss red trees
+                                                     # 0.04-0.19 and ~1.0; walls, roofs, awnings below on one of the two)
+    "car_min_wide_m": 1.4, "car_max_wide_m": 3.0, "car_min_len_m": 2.0, "car_max_len_m": 6.0,
+    "car_min_top_m": 0.9, "car_max_top_m": 2.2,
 }
 # Flat roofs / terraces (sptin_v4/building/flat_roofs.py), drone data: a level, smooth, non-green floor is no crown
 FLAT_ROOFS = {
@@ -664,6 +685,7 @@ WIRE_SUP_ATTACH_MAX = 0.5          # surface attached along this share of the le
 WIRE_EDGE_MIN_BUILDING = 0.5       # roof edge: share of building among the decided points beside the line ...
 WIRE_EDGE_MAX_LINEARITY = 0.5      # ... median linearity of its own points (5 Swiss roof edges 0.34-0.43) ...
 WIRE_EDGE_MAX_SPT = 0.2            # ... and SPT wire / pole on it (same 5: 0.00-0.15); without SPT the other two decide
+WIRE_NO_SIGN_MAX_SPT = 0.05         # drone data: neither line-like (same limit) nor this much SPT wire / pole: not a wire
 
 # --- towers (wire_engine.detect_towers)
 TOWER_ENABLED = True

@@ -694,7 +694,8 @@ def crown_fill(ctx, cls):
         out, n = fill_enclosed_spots(xyz, out, cfg)
         rep["spots_to_veg"] = n
     from sptin_v4.vegetation.veg_engine import spt_sure_building
-    sure = spt_sure_building(ctx) & np.isin(cls, (6, 1)) & (out != cls)
+    from sptin_v4.building.grey_blocks import in_grey_block
+    sure = (spt_sure_building(ctx) | in_grey_block(ctx)) & np.isin(cls, (6, 1)) & (out != cls)
     if sure.any():                      # SPT proven on trees here and leaning building: leave these alone
         out[sure] = cls[sure]
     rep["kept_by_spt"] = int(sure.sum())
