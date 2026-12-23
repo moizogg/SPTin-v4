@@ -118,6 +118,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         cls = release_thick_objects(ctx, cls)
         from sptin_v4.vegetation.plant_proof import require_plant_proof
         cls = require_plant_proof(ctx, cls)
+        from sptin_v4.building.slope_roofs import claim_slope_roofs
+        cls = claim_slope_roofs(ctx, cls)
     with _Timer(ctx, "self_fuser"):
         from sptin_v4.self_fuser import apply_fuser
         cls = apply_fuser(ctx, cls)

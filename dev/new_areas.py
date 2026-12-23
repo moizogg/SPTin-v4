@@ -4,7 +4,7 @@
 
 The cloud is read twice: once for a rough 2 m map (height, green, grey), once to cut the pieces in one go.
 Three kinds of place are picked, away from --used and from each other: most houses, most paved ground, most
-trees. Each piece then goes through house_parts_compare.py --fix hills (before = 4.2.3, after = 4.2.4), and photo and
+trees. Each piece then goes through house_parts_compare.py --fix shape (before = 4.2.4, after = 4.2.5), and photo and
 classes are drawn in four quarters so that small things can be judged. A line every 10 s.
 """
 from __future__ import annotations
@@ -170,7 +170,7 @@ def main() -> None:
     cut_all(a.file, areas, folder)
     for i, r in enumerate(areas, 1):
         print(f"\n########## piece {i} of {len(areas)}: {r['name']} ##########", flush=True)
-        cmd = [sys.executable, str(ROOT / "dev/house_parts_compare.py"), "--fix", "hills", r["file"], "--out", a.out]
+        cmd = [sys.executable, str(ROOT / "dev/house_parts_compare.py"), "--fix", "shape", r["file"], "--out", a.out]
         code = subprocess.run(cmd + (["--no-spt"] if a.no_spt else []), cwd=str(ROOT)).returncode
         res = os.path.join(C.OUT_ROOT, "house_parts", r["name"], "after.npy")
         if code or not os.path.exists(res):

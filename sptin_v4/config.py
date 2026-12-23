@@ -280,6 +280,11 @@ HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
 # Building / vegetation check learned from the file itself (sptin_v4/self_fuser.py), drone data with colour; needs
 # lightgbm. A point changes only when the evidence is at least this sure.
 SELF_FUSER = {"enabled": True, "sure": 0.85}
+# Roofs built into a hillside that came out as ground (sptin_v4/building/slope_roofs.py), hilly drone files with colour.
+# Four test files: 7 level slabs with such a drop, 6 lawns (green 50-79) and 1 roof (green -8)
+SLOPE_ROOFS = {"enabled": True, "min_green_trees": 0.7, "cell_m": 0.5, "max_spread_m": 0.06, "max_step_m": 0.05,
+               "min_m2": 15.0, "max_m2": 400.0, "max_slope": 0.05, "max_green": 10.0,
+               "look_m": 1.5, "min_drop_m": 2.2, "min_drop_share": 0.12, "min_box_share": 0.6, "same_level_m": 0.25}
 # Shape before colour in the vegetation step (sptin_v4/vegetation/shape_first.py), drone data with colour, needs lightgbm
 SHAPE_FIRST = {"enabled": True, "sure": 0.8, "max_vote": 2.0, "plant_shape": 0.2, "plant_spt": 0.8,
                "green_roof": 0.9, "tree_share": 0.6, "tree_window_m": 1.5}

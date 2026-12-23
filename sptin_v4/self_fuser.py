@@ -224,7 +224,7 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     old_there = np.bincount(lab.ravel(), weights=(joined & ~img).ravel(), minlength=nj + 1) > 0
     l_b = lab[ij[to_b, 0], ij[to_b, 1]]
     leafy = np.bincount(l_b, weights=leaf[inv[(new == 1) & ~old_b & ~old_o]], minlength=nj + 1) / np.maximum(np.bincount(l_b, minlength=nj + 1), 1)
-    ok &= old_there | (leafy < .5)
+    ok &= old_there | (leafy < .5) | (not COLOUR_FROM_SHAPE)
     ok[0] = False
     keep = ok[lab[ij[to_b, 0], ij[to_b, 1]]]
     rep["small_ignored"] = int((~keep).sum())

@@ -5,14 +5,15 @@ Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the fil
 ## 4.2.5
 
 Base: 4.2.4. Drone data with colour only. No new dependency (the new step uses LightGBM, as the self fuser does; without it the step is skipped).
-Files: new `sptin_v4/vegetation/shape_first.py`; changed `sptin_v4/self_fuser.py`, `sptin_v4/vegetation/veg_engine.py`, `sptin_v4/fence/fence_shape.py`, `sptin_v4/fence/fence_v4.py`, `sptin_v4/fence/thick_objects.py`, `sptin_v4/config.py`, `sptin_v4/run_v4.py`, `sptin_v4/version.py`.
+Files: new `sptin_v4/vegetation/shape_first.py` and `sptin_v4/building/slope_roofs.py`; changed `sptin_v4/self_fuser.py`, `sptin_v4/vegetation/veg_engine.py`, `sptin_v4/fence/fence_shape.py`, `sptin_v4/fence/fence_v4.py`, `sptin_v4/fence/thick_objects.py`, `sptin_v4/config.py`, `sptin_v4/run_v4.py`, `sptin_v4/version.py`.
 
 - Vegetation step: shape is asked before colour. Right after the buildings are found, a small model learns from the file itself what separates its roofs from its green plants by shape and height. Yellow, brown and faintly green points on roof-like surfaces no longer count as green in the later steps (except the fence step), and shape has a vote of its own on plant or not plant. Clearly green points on a roof-like surface lose their green only when shape is very sure and SPT agrees.
 - Fixed: one green or yellow roof could make the classifier stop trusting SPT for the whole file, which also spoiled houses of normal colour. The check now only looks at rough, tree-like surfaces.
 - Fixed: autumn-coloured trees came out as fence. The wide, high parts of a fence that are shaped like the trees in the file, and that SPT calls plants, become vegetation, also where the tree touches a wall.
+- Fixed: level roofs built into a hillside (garages, terrace houses) came out as ground. A level, compact slab without green, 15 to 400 m2, with a drop of at least 2.2 m along part of its edge becomes building. Runs only in hilly drone files whose trees are green. Known: a paved terrace above a wall that high also becomes building; pitched or uneven roofs that come out as ground are not covered.
 - Known: roofs painted leaf green mostly still come out as vegetation.
-- `run_summary.json`: new entry `shape_first`; `thick_not_fence` can have `any_colour_trees` and `any_colour_points`.
-- Switch: `enabled` in `SHAPE_FIRST` (`sptin_v4/config.py`). The SPT check is set by `min_scatter` and `min_rough` in `SPT_TRUST`.
+- `run_summary.json`: new entries `shape_first` and `slope_roofs`; `thick_not_fence` can have `any_colour_trees` and `any_colour_points`.
+- Switches: `enabled` in `SHAPE_FIRST` and in `SLOPE_ROOFS` (`sptin_v4/config.py`). The SPT check is set by `min_scatter` and `min_rough` in `SPT_TRUST`.
 
 - Fixed: smooth yellow parts of a building (an awning) came out as high vegetation, because yellow passes the test for green. For yellow, brown and faintly green points the self fuser no longer uses a fixed idea of green: it learns from shape which of these colours are plants in this file. Clearly green points are judged as before.
 - A new building patch found by the self fuser that stands alone must not be mostly leaf green (trimmed hedges, dense crowns).

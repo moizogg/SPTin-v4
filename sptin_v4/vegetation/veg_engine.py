@@ -102,7 +102,7 @@ def spt_tree_trust(ctx: PipelineContext):
         # a green roof is no tree: only rough, scattered surfaces count, else one green roof discredits SPT for the file
         if "scattering" in ctx.feats and "rough" in ctx.rasters:
             rough = np.nan_to_num(ctx.rasters["rough"].ravel()[ctx.cell], nan=0.0)
-            sel &= (ctx.feats["scattering"] >= T["min_scatter"]) & (rough >= T["min_rough"])
+            sel &= (np.nan_to_num(ctx.feats["scattering"], nan=0.0) >= T["min_scatter"]) & (rough >= T["min_rough"])
         rep["points"] = int(sel.sum())
         if sel.sum() >= T["min_points"]:
             rep["share"] = round(float(np.mean(pv[sel] > pb[sel])), 3)
