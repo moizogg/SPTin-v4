@@ -2,6 +2,47 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.2.3
+
+Base: 4.2.2. Everything below runs only on drone data (photogrammetry); airborne lidar skips these steps.
+
+**Behaviour**
+
+- Fixed: flat roofs and terraces that came out as high vegetation. Level, smooth floors that are not green are kept out of the crown check, and missed terraces join their house. Grey balconies, awnings and railings beside a house become building; this part only runs where SPT recognises trees reliably and the trees in the file are green.
+- Fixed: parked cars that came out as part fence, part vegetation. A free-standing, car-sized object that is not green is now taken as a whole and becomes unclassified (class 1; there is no car class). Needs points at most 0.2 m apart.
+- Vegetation now needs green close by, not just somewhere in the same connected object. Grey patches leave the vegetation: house parts become building, the rest class 1.
+  - Runs only in files where the trees away from houses are at least 85 % green.
+  - Brown and red trees are kept by their shape, which is learned from the file itself (its green trees against its buildings), and by SPT where it is reliable. No outside data, no labels.
+- Swiss town test area (160 m, 13.5 M points): building 3.49 M before, 3.90 M now; high vegetation 3.33 M before, 2.92 M now; fence 102,000 before, 91,000 now; 9 parked cars found.
+- Unclassified goes up (same area: 20,000 before, 98,000 now), because cars and grey clutter are no longer called fence or vegetation.
+- Multan tile: 869 of 419,439 points differ, 768 of them now unclassified.
+- `run_summary.json`: new entries `flat_roofs`, `parked_cars` and `plant_proof`.
+- Switches in `sptin_v4/config.py`: `enabled` in `FLAT_ROOFS`, `CARS` and `PLANT_PROOF`.
+
+**Known open problems (not fixed in this version)**
+
+- Drone data: vans can come out as building; cars close to a wall, a bush or each other can still be partly fence.
+- Small objects such as a trampoline or terrace furniture can come out as fence. Small garden sheds can come out as vegetation or unclassified.
+- Some balcony edges and planted balconies stay vegetation.
+- A small brown or leafless bush right beside a house can become building or unclassified.
+- The wire check has not been tried on real power lines in drone data, or on wires that run close along a building.
+- A bridge can come out partly building, partly vegetation. Water comes out as ground.
+
+**Files**
+
+- New:
+  - `sptin_v4/building/flat_roofs.py`
+  - `sptin_v4/cars.py`
+  - `sptin_v4/vegetation/plant_proof.py`
+- Changed:
+  - `sptin_v4/config.py`
+  - `sptin_v4/run_v4.py`
+  - `sptin_v4/vegetation/crown_check.py`
+  - `sptin_v4/version.py`
+- Deleted: none.
+
+**Dependencies, models, input fields, class codes:** unchanged.
+
 ## 4.2.2
 
 Base: 4.2.1.
