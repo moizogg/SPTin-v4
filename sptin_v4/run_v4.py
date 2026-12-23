@@ -112,6 +112,8 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
         cls = assemble(ctx)
         from sptin_v4.vegetation.crown_check import crown_fill
         cls = crown_fill(ctx, cls)
+        from sptin_v4.vegetation.plant_proof import require_plant_proof
+        cls = require_plant_proof(ctx, cls)
         # class shares for the summary: after the crown check, which runs after assemble()
         ctx.reports["class_share"] = {int(c): round(float(np.mean(cls == c)), 5) for c in C.ALLOWED_OUTPUT_CLASSES}
     if C.WRITE_DEBUG_PNGS:

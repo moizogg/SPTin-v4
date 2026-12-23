@@ -273,6 +273,18 @@ PHASE5 = {
 }
 # House parts the building step missed (sptin_v4/building/house_parts.py): drone data with trusted SPT only
 HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
+# Vegetation needs local proof (sptin_v4/vegetation/plant_proof.py), drone data with colour
+PLANT_PROOF = {
+    "enabled": True,
+    "min_green_trees": 0.85, "away_m": 4.0, "min_points": 2000,   # only where trees away from houses are this green
+    "voxel_m": 0.5, "max_green": 0.2,            # no proof: this small a share of green points within ~0.75 m
+    "sure_green": 0.6, "min_examples": 500,      # trees / buildings the shape model learns from, in the file itself
+    "tree_score": 0.6, "tree_min_m2": 5.0,       # a grey patch this tree-like and big stays vegetation (Swiss: trees 0.60-0.84,
+    "tree_spt": 0.95,                            # ... or SPT, where reliable, is this sure (trees 0.92-1.0, clutter 0.53-0.90)
+    "piece_m": 5.0,                              # ... house clutter 0.44-0.56); larger patches are judged in pieces
+    "min_m2": 0.5,                               # smaller grey specks stay as they are
+    "touch_m": 0.5, "house_m": 5.0, "house_min_hag_m": 2.0, "above_roof_m": 1.3,   # grey patches that are house parts
+}
 # Parked cars (sptin_v4/cars.py), drone data with colour: whole cars -> class 1 before the fence step
 CARS = {
     "enabled": True, "max_spacing_m": 0.2, "cell_m": 0.2, "min_hag_m": 0.4,

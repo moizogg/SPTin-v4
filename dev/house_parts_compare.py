@@ -47,6 +47,10 @@ def worker(mode: str, path: str, work: str) -> None:
         C.CARS["enabled"] = mode == "after"
     elif os.environ.get("COMPARE_FIX") == "flat+cars":
         C.FLAT_ROOFS["enabled"] = C.CARS["enabled"] = mode == "after"
+    elif os.environ.get("COMPARE_FIX") == "plants":
+        C.PLANT_PROOF["enabled"] = mode == "after"
+    elif os.environ.get("COMPARE_FIX") == "all":
+        C.FLAT_ROOFS["enabled"] = C.CARS["enabled"] = C.PLANT_PROOF["enabled"] = mode == "after"
     else:
         C.PHASE5["skin_all_drone"] = C.HOUSE_PARTS["enabled"] = mode == "after"
     ctx = read_las(path)
@@ -59,7 +63,7 @@ def worker(mode: str, path: str, work: str) -> None:
         spt = np.zeros(ctx.n, np.uint8) if pb is None else np.where(
             np.maximum(pb, pv) < C.SPT_TRUST["bld_min"], 3, np.where(pb > pv, 1, 2)).astype(np.uint8)
         np.savez(f"{work}/about.npz", spt=spt, green=is_green(ctx), hag=np.nan_to_num(ctx.hag).astype(np.float32))
-    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "n_candidates", "n_buildings", "wires",
+    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "plant_proof", "n_candidates", "n_buildings", "wires",
             "towers", "poles", "crown_check", "referee", "dales_status")
     rep = {k: ctx.reports.get(k) for k in keys}
     rep["modality"] = ctx.modality
@@ -171,6 +175,7 @@ def one(path: str, a) -> None:
     print(f"wall skins: {(rep['before']['phase5'] or {}).get('skin')} -> {(rep['after']['phase5'] or {}).get('skin')} points | "
           f"house parts: {rep['after']['house_parts']} | flat roofs: {rep['after']['flat_roofs']}")
     print(f"parked cars: {rep['after']['parked_cars']}")
+    print(f"plant proof: {rep['after']['plant_proof']}")
     print(f"{'class':>14} {'before':>11} {'after':>11}")
     for c in sorted(set(np.unique(b)) | set(np.unique(f))):
         print(f"{NAMES.get(int(c), c):>14} {int((b == c).sum()):>11,} {int((f == c).sum()):>11,}")
@@ -207,7 +212,7 @@ if __name__ == "__main__":
     ap.add_argument("--spt-python", default="/content/spt_env/bin/python")
     ap.add_argument("--no-spt", action="store_true")
     ap.add_argument("--worker", choices=["before", "after"], help=argparse.SUPPRESS)
-    ap.add_argument("--fix", choices=["parts", "flat", "cars", "flat+cars"], default="parts", help="which fix is switched off and on")
+    ap.add_argument("--fix", choices=["parts", "flat", "cars", "flat+cars", "plants", "all"], default="parts", help="which fix is switched off and on")
     a = ap.parse_args()
     if not a.worker:
         os.environ["COMPARE_FIX"] = a.fix
