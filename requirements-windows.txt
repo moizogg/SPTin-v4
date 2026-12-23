@@ -6,3 +6,4 @@ scikit-image==0.25.2
 matplotlib==3.9.4
 PyYAML==6.0.2
 laspy==2.7.0
+lightgbm==4.7.0

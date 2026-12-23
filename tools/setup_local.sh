@@ -23,10 +23,13 @@ if "$ENG/bin/python" -c "import pdal, laspy, lazrs, numpy, scipy, pandas, skimag
 else
   echo ">> engine environment: Python 3.11 + PDAL + numpy/scipy stack (~1.5 GB, a few minutes)"
   "$MM" create -y -q -p "$ENG" -c conda-forge python=3.11 pdal python-pdal numpy scipy pandas \
-      scikit-image matplotlib-base laspy lazrs-python pyproj tqdm pyyaml
+      scikit-image matplotlib-base laspy lazrs-python pyproj tqdm pyyaml lightgbm
   "$MM" clean -a -y >/dev/null 2>&1 || true
 fi
-"$ENG/bin/python" -c "import pdal, laspy, lazrs; print('   engine OK: PDAL', pdal.__version__, '| laspy', laspy.__version__)"
+if ! "$ENG/bin/python" -c "import lightgbm" 2>/dev/null; then   # environments made before 4.2.4
+  "$MM" install -y -q -p "$ENG" -c conda-forge lightgbm
+fi
+"$ENG/bin/python" -c "import pdal, laspy, lazrs, lightgbm; print('   engine OK: PDAL', pdal.__version__, '| laspy', laspy.__version__)"
 
 if [ "${1:-}" = "--spt" ]; then
   if ! command -v nvidia-smi >/dev/null 2>&1; then

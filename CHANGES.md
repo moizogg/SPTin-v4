@@ -12,11 +12,13 @@ Base: 4.2.3. Everything below runs only on drone data (photogrammetry); airborne
 - Fixed: grey roofs with beams, solar panels or terraces that came out as vegetation. Large, high, smooth blocks without green become building. Runs only where SPT recognises trees reliably and the trees in the file are green.
 - Fixed: red and purple trees that came out as fence are now vegetation, and car-sized objects that came out as fence are now unclassified (class 1).
 - Wires: a line whose points are not line-like and where SPT sees no wire or pole at all is no longer accepted as a wire. Runs only where SPT recognises trees reliably.
-- Swiss hillside test area (160 m, 6.3 M points): ground 2.27 M before, 1.90 M now; building 1.35 M before, 1.50 M now; high vegetation 1.52 M before, 1.82 M now; fence 85,000 before, 43,000 now.
-- Multan tile (flat, checked without SPT): 258 of 419,439 points differ, one car-sized object from fence to unclassified.
-- Ground step takes about 2 to 10 seconds longer on steep files.
-- `run_summary.json`: new entries `steep_ground`, `thick_not_fence` and `grey_blocks`.
-- Switches in `sptin_v4/config.py`: `enabled` in `STEEP_GROUND`, `THICK_NOT_FENCE` and `GREY_BLOCKS`; `WIRE_NO_SIGN_MAX_SPT = -1` switches the wire rule off.
+- New last step, the self fuser (`sptin_v4/self_fuser.py`): building and vegetation are checked once more by two small LightGBM models that learn from the sure points of the same file, one from shape and one from colour (plus SPT where it is reliable). Clear mistakes are swapped, mostly green spots on roofs. No outside data, no labels. Drone data with colour only.
+- **New dependency: `lightgbm`** (MIT licence, 4.7.0 tested; in `requirements-windows.txt`). Without it the step is skipped, the run goes on and `run_summary.json` says so.
+- Swiss hillside test area (160 m, 6.3 M points): ground 2.27 M before, 1.90 M now; building 1.35 M before, 1.52 M now; high vegetation 1.52 M before, 1.79 M now; fence 85,000 before, 43,000 now.
+- Multan tile (flat, checked without SPT): 2396 of 419,439 points differ, nearly all vegetation to building on roofs.
+- Run time: the ground step takes about 2 to 10 seconds longer on steep files, the self fuser 4 to 35 seconds (6 M points).
+- `run_summary.json`: new entries `steep_ground`, `thick_not_fence`, `grey_blocks` and `self_fuser`.
+- Switches in `sptin_v4/config.py`: `enabled` in `STEEP_GROUND`, `THICK_NOT_FENCE`, `GREY_BLOCKS` and `SELF_FUSER`; `WIRE_NO_SIGN_MAX_SPT = -1` switches the wire rule off.
 
 **Known open problems (not fixed in this version)**
 

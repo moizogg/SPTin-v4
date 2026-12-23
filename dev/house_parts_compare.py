@@ -52,7 +52,7 @@ def worker(mode: str, path: str, work: str) -> None:
     elif os.environ.get("COMPARE_FIX") == "all":
         C.FLAT_ROOFS["enabled"] = C.CARS["enabled"] = C.PLANT_PROOF["enabled"] = mode == "after"
     elif os.environ.get("COMPARE_FIX") == "hills":          # everything new in 4.2.4
-        for step in (C.STEEP_GROUND, C.THICK_NOT_FENCE, C.GREY_BLOCKS):
+        for step in (C.STEEP_GROUND, C.THICK_NOT_FENCE, C.GREY_BLOCKS, C.SELF_FUSER):
             step["enabled"] = mode == "after"
         if mode == "before":
             C.WIRE_NO_SIGN_MAX_SPT = -1.0
@@ -68,7 +68,7 @@ def worker(mode: str, path: str, work: str) -> None:
         spt = np.zeros(ctx.n, np.uint8) if pb is None else np.where(
             np.maximum(pb, pv) < C.SPT_TRUST["bld_min"], 3, np.where(pb > pv, 1, 2)).astype(np.uint8)
         np.savez(f"{work}/about.npz", spt=spt, green=is_green(ctx), hag=np.nan_to_num(ctx.hag).astype(np.float32))
-    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "plant_proof", "steep_ground", "thick_not_fence", "grey_blocks", "n_candidates", "n_buildings", "wires",
+    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "plant_proof", "steep_ground", "thick_not_fence", "grey_blocks", "self_fuser", "n_candidates", "n_buildings", "wires",
             "towers", "poles", "crown_check", "referee", "dales_status")
     rep = {k: ctx.reports.get(k) for k in keys}
     rep["modality"] = ctx.modality

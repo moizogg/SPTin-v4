@@ -157,6 +157,7 @@ def main() -> None:
     ap.add_argument("--only-pick", action="store_true")
     ap.add_argument("--no-spt", action="store_true")
     a = ap.parse_args()
+    import lightgbm  # noqa: F401  (stop now and not after the first long run)
     os.makedirs(a.out, exist_ok=True)
     folder = os.path.join(C.OUT_ROOT, "new_areas")
     os.makedirs(folder, exist_ok=True)

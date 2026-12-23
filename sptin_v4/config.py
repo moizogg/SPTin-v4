@@ -277,6 +277,9 @@ PHASE5 = {
 }
 # House parts the building step missed (sptin_v4/building/house_parts.py): drone data with trusted SPT only
 HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
+# Building / vegetation check learned from the file itself (sptin_v4/self_fuser.py), drone data with colour; needs
+# lightgbm. A point changes only when the evidence is at least this sure.
+SELF_FUSER = {"enabled": True, "sure": 0.85}
 # Vegetation needs local proof (sptin_v4/vegetation/plant_proof.py), drone data with colour
 PLANT_PROOF = {
     "enabled": True,

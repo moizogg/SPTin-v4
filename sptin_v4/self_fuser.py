@@ -1,6 +1,7 @@
-"""Second opinion on building / vegetation, learned from the file itself. Standalone: changes nothing in sptin_v4.
+"""Second opinion on building / vegetation, learned from the file itself. Last step of the classifier, drone
+data with colour only (switch: SELF_FUSER in config.py). Also runs on its own on any finished result:
 
-    python tools/self_fuser.py cloud.laz --classes classes.npy --out new_classes.npy [--spt spt_probs.npy]
+    python -m sptin_v4.self_fuser cloud.laz --classes classes.npy --out new_classes.npy [--spt spt_probs.npy]
 
 No outside data and no hand labels. The teacher is the part of the file's own result where everything agrees
 (class, colour, SPT when given, all neighbours). Two LightGBM models learn from it, each blind to what the other sees:
@@ -14,11 +15,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import time
 
 import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
+
+from sptin_v4 import config as C_
+
+logger = logging.getLogger("sptin_v4")
 
 VOX = 0.25          # m, one decision per voxel
 MIN_H = 0.5         # m above ground
@@ -36,7 +42,7 @@ def height_above_ground(xyz, cls, cell=1.0):
     ij = np.floor((xyz[:, :2] - xyz[:, :2].min(0)) / cell).astype(int)
     shp = tuple(ij.max(0) + 1)
     if not g.any():
-        raise SystemExit("no ground points (class 2) in the classes given")
+        raise ValueError("no ground points (class 2) in the classes given")
     z = np.full(shp, np.inf)
     np.minimum.at(z, (ij[g, 0], ij[g, 1]), xyz[g, 2])
     hole = ~np.isfinite(z)
@@ -115,8 +121,11 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     rep = {}
     xyz = xyz - xyz.min(0)
     rgb = rgb.astype(np.float32) / max(np.percentile(rgb, 99.5), 1) * 255
-    hag = height_above_ground(xyz, cls)
+    hag = height_above_ground(xyz, cls)      # own measure: the pipeline's height is too low where ground sits on a roof
     use = np.flatnonzero(np.isin(cls, VEG + (BLD,)) & (hag >= MIN_H))
+    if use.size < 5000:
+        rep["skipped"] = "too few raised points"
+        return cls.copy(), None, rep
     inv, cnt = voxels(xyz, use)
     n = len(cnt)
     mean = lambda v: np.bincount(inv, weights=v[use].astype(np.float64), minlength=n) / cnt
@@ -185,9 +194,38 @@ def fuse(xyz, rgb, cls, spt=None, sure=0.85, log=print):
     rep["small_ignored"] = int((~keep).sum())
     to_b = to_b[keep]
     out[to_b] = BLD
-    out[to_v] = np.where(hag[to_v] < 2.0, 4, 5)
+    out[to_v] = np.where(hag[to_v] < C_.VEG_MED_MAX_HAG, 4, 5)
     rep.update(to_building=len(to_b), to_vegetation=len(to_v), seconds=round(time.time() - t0, 1))
     return out, {"use": use, "inv": inv, "shape": p1, "look": p2, "final": pf}, rep
+
+
+def apply_fuser(ctx, cls: np.ndarray) -> np.ndarray:
+    """The pipeline step. Never stops a run: whatever is missing, the result so far is kept and the report says why."""
+    F, rep = C_.SELF_FUSER, {}
+    ctx.reports["self_fuser"] = rep
+    if not F["enabled"] or ctx.modality != "uav_photogrammetry" or ctx.rgb is None:
+        rep["skipped"] = "off, not drone data or no colour"
+        return cls
+    try:
+        import lightgbm  # noqa: F401
+    except (ImportError, OSError) as exc:
+        rep["skipped"] = f"lightgbm is not usable here: {exc}"
+        logger.warning("Self fuser: %s", rep["skipped"])
+        return cls
+    from sptin_v4.vegetation.veg_engine import spt_tree_trust
+    spt_tree_trust(ctx)
+    keys = ("dales_veg", "dales_building", "dales_car", "dales_fence", "dales_struct")
+    use_spt = ctx.reports["spt_tree_trust"].get("trusted") and all(k in ctx.probs for k in keys)
+    spt = np.column_stack([np.asarray(ctx.probs[k], np.float32) for k in keys]) if use_spt else None
+    try:
+        out, _, r = fuse(ctx.xyz, ctx.rgb, cls, spt, F["sure"], logger.info)
+    except Exception as exc:  # noqa: BLE001
+        rep["skipped"] = f"failed: {exc!r}"
+        logger.exception("Self fuser failed, result so far kept")
+        return cls
+    rep.update(r, spt_used=bool(use_spt))
+    logger.info("Self fuser: %s", rep)
+    return out
 
 
 if __name__ == "__main__":
