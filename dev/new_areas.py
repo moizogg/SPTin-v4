@@ -4,7 +4,7 @@
 
 The cloud is read twice: once for a rough 2 m map (height, green, grey), once to cut the pieces in one go.
 Three kinds of place are picked, away from --used and from each other: most houses, most paved ground, most
-trees. Each piece then goes through house_parts_compare.py --fix shape (before = 4.2.4, after = 4.2.5), and photo and
+trees. Each piece then goes through house_parts_compare.py --fix shape (before = 4.2.4, after = this version), and photo and
 classes are drawn in four quarters so that small things can be judged. A line every 10 s.
 """
 from __future__ import annotations

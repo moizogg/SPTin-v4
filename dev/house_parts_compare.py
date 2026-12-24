@@ -56,11 +56,11 @@ def worker(mode: str, path: str, work: str) -> None:
             step["enabled"] = mode == "after"
         if mode == "before":
             C.WIRE_NO_SIGN_MAX_SPT = -1.0
-    elif os.environ.get("COMPARE_FIX") == "shape":          # everything new in 4.2.5
+    elif os.environ.get("COMPARE_FIX") == "shape":          # everything new in 4.2.5 and 4.3.0
         if mode == "before":
             from sptin_v4 import self_fuser
             self_fuser.COLOUR_FROM_SHAPE = False
-            C.SHAPE_FIRST["enabled"] = C.SLOPE_ROOFS["enabled"] = False
+            C.SHAPE_FIRST["enabled"] = C.SLOPE_ROOFS["enabled"] = C.BUILDING_MODEL["enabled"] = False
             C.SPT_TRUST.update(min_scatter=-1.0, min_rough=-1.0)
     else:
         C.PHASE5["skin_all_drone"] = C.HOUSE_PARTS["enabled"] = mode == "after"
@@ -74,7 +74,7 @@ def worker(mode: str, path: str, work: str) -> None:
         spt = np.zeros(ctx.n, np.uint8) if pb is None else np.where(
             np.maximum(pb, pv) < C.SPT_TRUST["bld_min"], 3, np.where(pb > pv, 1, 2)).astype(np.uint8)
         np.savez(f"{work}/about.npz", spt=spt, green=is_green(ctx), hag=np.nan_to_num(ctx.hag).astype(np.float32))
-    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "plant_proof", "steep_ground", "thick_not_fence", "grey_blocks", "shape_first", "slope_roofs", "self_fuser", "n_candidates", "n_buildings", "wires",
+    keys = ("see_through_frac", "phase5", "spt_tree_trust", "house_parts", "flat_roofs", "parked_cars", "plant_proof", "steep_ground", "thick_not_fence", "grey_blocks", "shape_first", "slope_roofs", "self_fuser", "building_model", "n_candidates", "n_buildings", "wires",
             "towers", "poles", "crown_check", "referee", "dales_status")
     rep = {k: ctx.reports.get(k) for k in keys}
     rep["modality"] = ctx.modality

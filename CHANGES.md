@@ -2,6 +2,19 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.3.0
+
+Base: 4.2.5. Drone data with colour only. No new dependency (LightGBM, as before).
+Files: new `sptin_v4/building/building_model.py`, `sptin_v4/models/building_model.txt.gz` (1.7 MB, must be shipped with the code), `sptin_v4/models/README.md`; changed `sptin_v4/run_v4.py`, `sptin_v4/config.py`, `sptin_v4/version.py`.
+
+- New last step: a small trained model adds buildings the rules missed. It only turns unclassified, vegetation and fence points into building, and only in patches of at least 6 m2 that are not a thin line. Ground, wires, towers, poles and existing buildings never change.
+- Eight labelled pieces from places the model had not learned (without SPT): 65 of 76 houses found, 28 before.
+- Known: some trees, garden walls and cars become building, most of all in sparse clouds (about 30 points per m2). Roofs that came out as ground are not covered.
+- The model was trained on public data under CC BY-SA 4.0: credit and licence notes in `sptin_v4/models/README.md`.
+- Run time: 5 to 75 seconds in the test files (up to 6 M points). Big clouds go through in tiles of 150 m.
+- `run_summary.json`: new entry `building_model`.
+- Switch: `enabled` in `BUILDING_MODEL` (`sptin_v4/config.py`). Without LightGBM or the model file the step is skipped and the run goes on.
+
 ## 4.2.5
 
 Base: 4.2.4. Drone data with colour only. No new dependency (the new step uses LightGBM, as the self fuser does; without it the step is skipped).
