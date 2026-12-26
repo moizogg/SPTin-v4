@@ -1,10 +1,12 @@
-"""Buildings the rules missed, found by a small trained model. Very last step, drone data with colour only.
+"""Buildings the rules missed, and plants mixed up with ground, put right by a small trained model. Very last step,
+drone data with colour only.
 
 The model (LightGBM, sptin_v4/models/building_model.txt.gz) was trained on public drone clouds labelled by people; see
 sptin_v4/models/README.md for the data, its licence and the scores. It sees shape at five sizes, height above the low
-points around and colour, and gives every 0.25 m cell a share for ground, plant, building and other. It may only ADD
-buildings: unclassified, vegetation and fence points become building where the model is sure and the patch is big and
-wide enough. Ground, wires, towers, poles and buildings that are already there stay as they are.
+points around and colour, and gives every 0.25 m cell a share for ground, plant, building and other. Two things change:
+  buildings are ADDED: unclassified, vegetation and fence points, where the model is sure and the patch big and wide
+  ground becomes vegetation where the model is very sure and it stands clear of the ground, low vegetation becomes ground
+Buildings that are already there, wires, towers and poles stay as they are.
 To train again with more examples: dev/train_building_model.py. Switch: BUILDING_MODEL in config.py.
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from sptin_v4 import config as C_
+from sptin_v4.self_fuser import height_above_ground
 
 logger = logging.getLogger("sptin_v4")
 
@@ -113,8 +116,8 @@ def smooth(p, nb):
     return p / p.sum(1, keepdims=True)
 
 
-def building_share(xyz, rgb, booster, log=logger.info):
-    """Share for building, per point."""
+def class_share(xyz, rgb, booster, log=logger.info):
+    """Share for ground, plant, building and other, per point."""
     xyz = xyz - xyz.min(0)
     inv, cnt = cells(xyz, VOX)
     C = np.column_stack([mean(inv, cnt, xyz[:, j]) for j in range(3)])
@@ -123,7 +126,7 @@ def building_share(xyz, rgb, booster, log=logger.info):
     size = C[:, :2].max(0)
     n = np.maximum(1, np.ceil(size / TILE).astype(int))
     step = size / n
-    out, done, t0 = np.zeros(len(C), np.float32), 0, time.time()
+    out, done, t0 = np.zeros((len(C), 4), np.float32), 0, time.time()
     home = np.minimum((C[:, :2] / np.maximum(step, 1e-9)).astype(int), n - 1)
     for a in range(n[0]):
         for b in range(n[1]):
@@ -132,7 +135,7 @@ def building_share(xyz, rgb, booster, log=logger.info):
                 lo, hi = np.array([a, b]) * step - EDGE, np.array([a + 1, b + 1]) * step + EDGE
                 see = np.flatnonzero((C[:, :2] >= lo).all(1) & (C[:, :2] <= hi).all(1))
                 X, _, nb = features(C[see], col[see])
-                p = smooth(booster.predict(X), nb)[:, 2]
+                p = smooth(booster.predict(X), nb)
                 out[see[mine[see]]] = p[mine[see]]
             done += 1
             if n.prod() > 1:
@@ -163,6 +166,22 @@ def add_buildings(xyz, cls, share, F):
     return out, new, int(ok.sum())
 
 
+def ground_or_plant(xyz, cls, share, F):
+    """Ground that is really plants and the other way round. Height is measured from the ground that is not in doubt."""
+    g, v = share[:, 0], share[:, 1]
+    veg, gr = np.isin(cls, (3, 4, 5)), cls == 2
+    base = (gr & (v <= .5)) | (veg & (g > F["ground_sure"]))
+    out = cls.copy()
+    if not base.any():
+        return out, 0, 0
+    h = height_above_ground(xyz, np.where(base, 2, 1))
+    up = gr & (v > F["plant_sure"]) & (h > F["plant_min_h"])
+    down = veg & (g > F["ground_sure"]) & (h < F["ground_max_h"])
+    out[up] = np.where(h[up] < C_.VEG_LOW_MAX_HAG, 3, np.where(h[up] < C_.VEG_MED_MAX_HAG, 4, 5))
+    out[down] = 2
+    return out, int(up.sum()), int(down.sum())
+
+
 def apply_building_model(ctx, cls: np.ndarray) -> np.ndarray:
     """The pipeline step. Never stops a run: whatever is missing, the result so far is kept and the report says why."""
     F, rep, t0 = C_.BUILDING_MODEL, {}, time.time()
@@ -173,12 +192,14 @@ def apply_building_model(ctx, cls: np.ndarray) -> np.ndarray:
     try:
         import lightgbm as lgb
         booster = lgb.Booster(model_str=gzip.decompress(MODEL.read_bytes()).decode())
-        out, new, patches = add_buildings(ctx.xyz, cls, building_share(ctx.xyz, ctx.rgb, booster), F)
+        share = class_share(ctx.xyz, ctx.rgb, booster)
+        out, new, patches = add_buildings(ctx.xyz, cls, share[:, 2], F)
+        out, up, down = ground_or_plant(ctx.xyz, out, share, F)
     except Exception as exc:  # noqa: BLE001
         rep["skipped"] = f"not run: {exc!r}"
         logger.warning("Building model skipped, result so far kept: %r", exc)
         return cls
     v, n = np.unique(cls[new], return_counts=True)
-    rep.update(to_building=int(new.sum()), patches=patches, was={int(a): int(b) for a, b in zip(v, n)}, seconds=round(time.time() - t0, 1))
+    rep.update(to_building=int(new.sum()), patches=patches, ground_to_vegetation=up, vegetation_to_ground=down, was={int(a): int(b) for a, b in zip(v, n)}, seconds=round(time.time() - t0, 1))
     logger.info("Building model: %s", rep)
     return out

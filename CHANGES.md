@@ -2,6 +2,19 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.4.0
+
+Base: 4.3.0. Drone data with colour only. No new dependency.
+Files: changed `sptin_v4/building/building_model.py`, `sptin_v4/models/building_model.txt.gz` (trained again, must be shipped with the code), `sptin_v4/models/README.md`, `sptin_v4/config.py`, `sptin_v4/version.py`.
+
+- The trained model has also learned a Swiss hillside, with classes copied from the official laser scan swissSURFACE3D. Garden walls, red bushes and cars turn into building less often there.
+- New: the model also corrects ground against vegetation. Ground becomes vegetation where the model is very sure and the point is more than 0.5 m above the ground around it; vegetation below 1 m becomes ground where the model is sure. Existing buildings, wires, towers and poles still never change.
+- Tested with models that never learned the piece (without SPT on the public pieces). Points with the right class: three Swiss pieces 93.2 % in 4.2.5 and 4.3.0, 95.5 % now; eight public pieces 89.2 % in 4.2.5, 92.5 % in 4.3.0, 93.4 % now.
+- Known: tall grass can become vegetation (one public village 0.6 points worse than 4.3.0), low hedges can become ground (one in the Multan tile), and in sparse clouds some trees still become building.
+- The source of the Swiss classes must be named: "Source: Federal Office of Topography swisstopo".
+- `run_summary.json`: `building_model` has the new entries `ground_to_vegetation` and `vegetation_to_ground`.
+- Settings: `plant_sure`, `plant_min_h`, `ground_sure`, `ground_max_h` in `BUILDING_MODEL`. `plant_sure` 1.0 and `ground_sure` 1.0 switch the new part off.
+
 ## 4.3.0
 
 Base: 4.2.5. Drone data with colour only. No new dependency (LightGBM, as before).

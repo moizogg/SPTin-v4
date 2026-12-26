@@ -282,7 +282,8 @@ HOUSE_PARTS = {"enabled": True, "min_hag_m": 0.5, "touch_m": 0.5}
 SELF_FUSER = {"enabled": True, "sure": 0.85}
 # Trained model that adds buildings the rules missed (sptin_v4/building/building_model.py), drone data with colour.
 # sure 0.6 and the patch size were chosen on four labelled places and then checked on four other pieces
-BUILDING_MODEL = {"enabled": True, "sure": 0.6, "min_m2": 6.0, "wide_m": 2.0, "min_wide_share": 0.3}
+BUILDING_MODEL = {"enabled": True, "sure": 0.6, "min_m2": 6.0, "wide_m": 2.0, "min_wide_share": 0.3,
+                  "plant_sure": 0.8, "plant_min_h": 0.5, "ground_sure": 0.7, "ground_max_h": 1.0}
 # Roofs built into a hillside that came out as ground (sptin_v4/building/slope_roofs.py), hilly drone files with colour.
 # Four test files: 7 level slabs with such a drop, 6 lawns (green 50-79) and 1 roof (green -8)
 SLOPE_ROOFS = {"enabled": True, "min_green_trees": 0.7, "cell_m": 0.5, "max_spread_m": 0.06, "max_step_m": 0.05,
