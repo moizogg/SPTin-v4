@@ -172,6 +172,10 @@ def build_rasters(ctx: PipelineContext) -> None:
         ground_cells = valid_tex & (ctx.rasters["ndsm"] < 0.3)
         gt = tex[ground_cells]
         gt = gt[np.isfinite(gt)]
+        if gt.size == 0:        # no open ground in the file (a scrap of canopy): measure against everything
+            gt = tex[np.isfinite(tex)]
+        if gt.size == 0:
+            return
         ref = gt[gt <= np.percentile(gt, C.EXG_REF_GROUND_PCTL)]
         med = float(np.nanmedian(ref))
         mad = max(float(np.nanmedian(np.abs(ref - med))) * 1.4826, C.TEXTURE_MAD_FLOOR)

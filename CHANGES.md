@@ -13,6 +13,7 @@ Files: changed `sptin_v4/building/building_model.py`, `sptin_v4/models/building_
 - Known: tall grass can become vegetation (one public village 0.6 points worse than 4.3.0), low hedges can become ground (one in the Multan tile), and in sparse clouds some trees still become building.
 - The source of the Swiss classes must be named: "Source: Federal Office of Topography swisstopo".
 - Big clouds (`tools/classify_tiled.py`): tiles are sized for the memory the newer steps really use (about up to 0.65 GB per million points), and tiles running side by side share the processor cores, more than three times faster in the test. New `dev/big_picture.py` draws a top view of a big result.
+- Fixed: a file or tile without any open ground (a scrap of tree tops at the edge) stopped with `IndexError`. In a tiled run a scrap that still cannot be classified (at most 2,000 points or 0.1 % of the cloud) is left unclassified and reported as `SCRAP` instead of stopping the run.
 - `tools/classify_tiled.py --backup DIR`: every finished tile is also copied to DIR, and the same command on a new machine continues from there instead of starting over.
 - `run_summary.json`: `building_model` has the new entries `ground_to_vegetation` and `vegetation_to_ground`.
 - Settings: `plant_sure`, `plant_min_h`, `ground_sure`, `ground_max_h` in `BUILDING_MODEL`. `plant_sure` 1.0 and `ground_sure` 1.0 switch the new part off.

@@ -75,7 +75,7 @@ def hillshade(
     dsm_f = np.asarray(dsm, dtype=np.float64)
     if dsm_f.ndim != 2:
         raise ValueError(f"Expected 2D elevation raster, got shape {dsm_f.shape}")
-    if np.isnan(dsm_f).all():
+    if np.isnan(dsm_f).all() or min(dsm_f.shape) < 2:
         return np.zeros(dsm_f.shape, dtype=np.float32)
 
     fill_val = float(np.nanmin(dsm_f))

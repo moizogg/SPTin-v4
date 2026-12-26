@@ -383,7 +383,17 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict, back
         OV["cpu_rows"].append((cnt, time.time() - tc))
         summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
         if rc != 0 or not os.path.exists(summ):
-            raise RuntimeError(f"tile {t} failed (exit {rc})")
+            # a scrap at the edge of the scan (a handful of points) can be too little to work with: it must
+            # not stop the whole cloud. Anything bigger is a real error.
+            if cnt > max(2000, total // 1000):
+                raise RuntimeError(f"tile {t} with {cnt:,} points failed (exit {rc})")
+            from sptin_v4.io_out import write_classified
+            os.makedirs(os.path.dirname(summ), exist_ok=True)
+            out = write_classified(path, os.path.join(os.path.dirname(summ), Path(path).stem + "_v4.laz"),
+                                   np.full(cnt, C.CLS_UNCLASSIFIED, np.uint8))
+            with open(summ, "w") as fh:
+                json.dump({"output": out, "scrap": True, "points": cnt}, fh)
+            print(f"   SCRAP: tile {t} has only {cnt:,} points and could not be classified, left as unclassified", flush=True)
         out = json.load(open(summ))["output"]
         with lock:
             state.setdefault("done", {})[f"{t[0]},{t[1]}"] = out
