@@ -12,6 +12,8 @@
    same points, same order, only the classification changed (bit-exact check at the end).
 Resumable: <out>/<stem>_tiles/checkpoint.json records the plan, the cut tiles and every finished tile, and
 cached SPT results are reused, so running the same command again after a crash continues where it stopped.
+With --backup DIR every finished tile is also copied to DIR (e.g. a mounted drive): the same command on a NEW
+machine then takes the finished tiles from there, cuts the file again and only classifies the rest.
 """
 from __future__ import annotations
 
@@ -268,6 +270,36 @@ def _save(path: str, state: dict) -> None:
     os.replace(tmp, path)
 
 
+def _copy(src: str, dst: str) -> None:
+    """Copy under a temporary name first, so a stopped copy never looks like a finished one."""
+    shutil.copyfile(src, dst + ".part")
+    os.replace(dst + ".part", dst)
+
+
+def restore(backup: str, ck: str, src_id: dict) -> None:
+    """New machine: put the finished tiles and the checkpoint from the backup folder back in place."""
+    b = os.path.join(backup, "checkpoint.json")
+    if os.path.exists(ck) or not os.path.exists(b):
+        return
+    state = json.load(open(b))
+    if state.get("src_id") != src_id:
+        print("   backup belongs to another file or overlap: not used")
+        return
+    done = {}
+    for key, out in state.get("done", {}).items():
+        saved = os.path.join(backup, os.path.basename(out))
+        if os.path.exists(saved):
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            _copy(saved, out)
+            summ = os.path.join(backup, Path(os.path.dirname(out)).name + ".json")
+            if os.path.exists(summ):
+                _copy(summ, os.path.join(os.path.dirname(out), "run_summary.json"))
+            done[key] = out
+    state["done"] = done
+    _save(ck, state)
+    print(f"   BACKUP found: {len(done)} finished tiles taken from {backup}", flush=True)
+
+
 def _stream(cmd, tag, env, on_line=None):
     """Run a child, print its lines with a tile tag; return the exit code."""
     pr = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -281,7 +313,7 @@ def _stream(cmd, tag, env, on_line=None):
     return pr.wait()
 
 
-def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> dict:
+def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict, backup: str = "") -> dict:
     """SPT for tile after tile on the GPU (one thread) while up to `jobs` tiles are classified on the CPU."""
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -356,6 +388,13 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
         with lock:
             state.setdefault("done", {})[f"{t[0]},{t[1]}"] = out
             _save(ck, state)
+            if backup:
+                try:
+                    _copy(out, os.path.join(backup, os.path.basename(out)))
+                    _copy(summ, os.path.join(backup, Path(path).stem + ".json"))
+                    _copy(ck, os.path.join(backup, "checkpoint.json"))
+                except OSError as exc:      # e.g. drive full: the run itself goes on
+                    print(f"   BACKUP FAILED for tile {t}: {exc}", flush=True)
             prog["pts"] += cnt
             prog["n"] += 1
             left, _ = _eta()
@@ -376,14 +415,15 @@ def main() -> None:
     ap.add_argument("--halo", type=float, default=40.0, help="overlap on every side of a tile (m)")
     ap.add_argument("--max-tile-mpts", type=float, default=0, help="points per tile incl. overlap (M); 0 = from RAM")
     ap.add_argument("--keep-tiles", action="store_true")
+    ap.add_argument("--backup", default="", help="folder that also gets every finished tile, to continue on a new machine")
     ap.add_argument("--jobs", type=int, default=2, help="tiles classified on the CPU at the same time")
     a = ap.parse_args()
     t0 = time.time()
     stem = Path(a.las).stem
     avail = _avail_gb()
-    # tiles in memory at once: the CPU jobs at ~0.5 GB per million points each, the SPT step at half of that
+    # tiles in memory at once: the CPU jobs at up to ~0.65 GB per million points each, the SPT step at half of that
     at_once = a.jobs + (0.5 if a.spt else 0)
-    cap_m = a.max_tile_mpts or max(5.0, min(45.0, 0.75 * avail / 0.5 / at_once if avail == avail else 20.0))
+    cap_m = a.max_tile_mpts or max(5.0, min(45.0, 0.75 * avail / 0.65 / at_once if avail == avail else 20.0))
     print(f"{stem}: tiled run | {os.cpu_count()} cores, RAM free {avail:.0f} GB | {a.jobs} tiles on the CPU at once"
           f"{' + SPT on the GPU alongside' if a.spt else ''} -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
 
@@ -394,6 +434,9 @@ def main() -> None:
     os.makedirs(tdir, exist_ok=True)
     ck = os.path.join(tdir, "checkpoint.json")
     src_id = {"src": os.path.abspath(a.las), "bytes": os.path.getsize(a.las), "halo": a.halo}
+    if a.backup:
+        os.makedirs(a.backup, exist_ok=True)
+        restore(a.backup, ck, src_id)
     state = json.load(open(ck)) if os.path.exists(ck) else {}
     if state.get("src_id") == src_id and state.get("tiles"):
         p = state["plan"]
@@ -402,7 +445,12 @@ def main() -> None:
             print(f"   RESUMING from checkpoint: {len(tiles)} tiles already cut, "
                   f"{len(state.get('done', {}))} already classified")
         else:
-            state = {}
+            print(f"   RESUMING: {len(state.get('done', {}))} tiles already classified, cutting the file again", flush=True)
+            OV["n"] = p["n"]
+            _phase("cutting")
+            tiles = cut(a.las, p, a.halo, tdir, stem)
+            state["tiles"] = [[list(t), path, cnt] for t, path, cnt in tiles]
+            _save(ck, state)
     else:
         state = {}
     if not state:
@@ -419,7 +467,7 @@ def main() -> None:
 
     OV["n"] = p["n"]
     OV["halo_n"] = sum(c for _, _, c in tiles)
-    results = run_tiles(tiles, a.spt, a.jobs, t0, ck, state)
+    results = run_tiles(tiles, a.spt, a.jobs, t0, ck, state, a.backup)
     _phase("merging")
 
     print(f"\n########## merging {len(results)} tiles ##########", flush=True)
