@@ -305,7 +305,8 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict) -> d
     base.setdefault("SPTIN_SPT_TARGET_PTS", "5e6")
     # and a 10 m context margin instead of 20 m: on dense clouds SPT then reads ~1.5x the points it labels, not ~2.5x
     base.setdefault("SPTIN_SPT_HALO", "10")
-    cpu_env = dict(base, SPTIN_WORKERS=str(max(1, (os.cpu_count() or 2) // max(1, jobs))))
+    share = str(max(1, (os.cpu_count() or 2) // max(1, jobs)))
+    cpu_env = dict(base, SPTIN_WORKERS=share, OMP_NUM_THREADS=share)     # OMP: LightGBM, else the tiles fight over the cores
     total = sum(c for _, _, c in tiles)
     lock = threading.Lock()
     prog = {"pts": sum(c for t, _, c in tiles if t in done), "n": len(done)}
@@ -380,9 +381,9 @@ def main() -> None:
     t0 = time.time()
     stem = Path(a.las).stem
     avail = _avail_gb()
-    # tiles in memory at once: the CPU jobs, plus one in the SPT step; ~0.3 GB per million points each
-    at_once = a.jobs + (1 if a.spt else 0)
-    cap_m = a.max_tile_mpts or max(8.0, min(45.0, 0.75 * avail / 0.3 / at_once if avail == avail else 20.0))
+    # tiles in memory at once: the CPU jobs at ~0.5 GB per million points each, the SPT step at half of that
+    at_once = a.jobs + (0.5 if a.spt else 0)
+    cap_m = a.max_tile_mpts or max(5.0, min(45.0, 0.75 * avail / 0.5 / at_once if avail == avail else 20.0))
     print(f"{stem}: tiled run | {os.cpu_count()} cores, RAM free {avail:.0f} GB | {a.jobs} tiles on the CPU at once"
           f"{' + SPT on the GPU alongside' if a.spt else ''} -> up to {cap_m:.0f} M points per tile (overlap {a.halo:.0f} m)")
 
