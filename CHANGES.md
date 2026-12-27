@@ -2,6 +2,20 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.5.0
+
+Base: 4.4.1. **New dependencies:** `overturemaps`, `pyarrow`, `shapely` (`tools/setup_local.sh` adds them, also to an existing installation: run it again; Windows: `requirements-windows.txt`). Without them the classifier runs as before, without the map.
+Files: new `sptin_v4/building/object_judge.py`, `sptin_v4/models/object_judge.txt.gz` (0.2 MB, must be shipped with the code), `dev/make_training_places.py`, `dev/train_object_judge.py`, `tests/test_object_judge.py`; changed `sptin_v4/building/building_model.py`, `sptin_v4/voters/map_voter.py`, `sptin_v4/config.py`, `sptin_v4/version.py`, `sptin_v4/models/README.md`, `tools/setup_local.sh`, `tools/classify.py`, `tools/classify_tiled.py`, `requirements-windows.txt`.
+
+- **Whole objects are judged** (drone data with colour). The building model looks at 0.25 m cells, where the smooth dome of a tree looks like a roof. Now everything it marks is cut into objects, and a second small trained model decides for each object from its size, outline, flat faces, the drop around it, colour and the building map. It learned from 60 clouds, 48 of them made from 24 Swiss places. It replaces the fixed limits `sure`, `min_m2`, `wide_m` and `min_wide_share`, which are only used when the judge cannot run.
+- **The building map works now.** The step that loads building outlines (Overture Maps: OpenStreetMap, Microsoft, Google, Esri) was never installed by the setup, so earlier versions ran without it and only wrote a warning. The run now prints `building map: 124 outlines used` or `NOT USED` with the reason. Outlines are moved by up to 4 m to fit the cloud. The map needs a coordinate system in the file and internet access. It only helps: the judge has learned that maps have gaps and can be old.
+- Tiled runs load the outlines once for the whole cloud.
+- Tested on places neither model had learned, without SPT: on eight public pieces 95.4 % of the points called building are building (91.4 % before), building overlap 83.3 % (78.7 %), 57 of 76 houses complete (53). Swiss drone pieces: overlap 96.0 % (94.7 %).
+- Known: a building that an earlier step made is not judged again, so a dense red tree can stay building. Three small open shelters and sheds that were found before are not any more (63 of 76 found, 66 before). A narrow footbridge right beside a bigger bridge can come out as building.
+- The outlines need credit, the run writes `attribution.txt` for that.
+- `run_summary.json`: `building_model` has the new entry `object_judge` (`objects`, `buildings`, `map_moved_m`).
+- Switch: `enabled` in `OBJECT_JUDGE`; map: `MAP_ENABLED` (`sptin_v4/config.py`).
+
 ## 4.4.1
 
 Base: 4.4.0. No new dependency, no new model.

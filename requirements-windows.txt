@@ -7,3 +7,8 @@ matplotlib==3.9.4
 PyYAML==6.0.2
 laspy==2.7.0
 lightgbm==4.7.0
+# building outlines (sptin_v4/voters/map_voter.py); pyarrow below 19 fits numpy 1.26
+overturemaps==2.2.0
+pyarrow==18.1.0
+shapely==2.1.2
+pyproj==3.7.2

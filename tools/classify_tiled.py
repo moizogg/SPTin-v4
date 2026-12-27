@@ -475,6 +475,8 @@ def main() -> None:
         _save(ck, state)
         print(f"   {len(tiles)} tiles with points | {_fmt(time.time() - t0)} so far | checkpoint: {ck}")
 
+    from sptin_v4.voters.map_voter import prefetch
+    print("   " + prefetch(a.las), flush=True)         # once for the whole cloud, the tiles take it from there
     OV["n"] = p["n"]
     OV["halo_n"] = sum(c for _, _, c in tiles)
     results = run_tiles(tiles, a.spt, a.jobs, t0, ck, state, a.backup)

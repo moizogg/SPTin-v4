@@ -30,3 +30,28 @@ The clouds themselves are not in this repository.
 | Aukerman * | 98.5 % | 98.6 % | 99.3 % | 2 | 2 | 2 |
 
 \* not used to choose the settings (`BUILDING_MODEL` in `sptin_v4/config.py`).
+
+# object_judge.txt.gz
+
+Three small LightGBM models, their answers are averaged. Used by `sptin_v4/building/object_judge.py` (version 4.5.0): decides for each whole object the building model marks whether it is a building.
+
+**Training data:** 14,744 outlined objects (each object up to three times, outlined loosely, normally and tightly) from 60 clouds.
+
+- 48 pieces from 24 Swiss places, from old towns to mountain villages, turned into drone-like clouds by `dev/make_training_places.py`. Points and classes from swissSURFACE3D, colours from SWISSIMAGE 10 cm. Source: Federal Office of Topography swisstopo. Free data, commercial use allowed when the source is named.
+- The ODMSemantic3D clouds and the three Swiss drone pieces named above, with shares from building models that had not learned the place. Licence and its open question as above.
+- Building outlines from the Overture Maps Foundation (OpenStreetMap contributors, Microsoft, Google, Esri Community Maps), only as the share of an object that lies inside an outline.
+
+**Train again.** `dev/train_object_judge.py`.
+
+**Scores.** Tested on each place with a building model and a judge that never learned from it, starting from the same result of the earlier steps, without SPT. Average of the pieces; overlap = shared points / points that are building in either; houses of at least 20 m2, complete = more than 80 % of the points.
+
+| | 4.4.1 | judge, no map | judge and map |
+|---|---|---|---|
+| 8 public pieces: building overlap | 78.7 % | 83.0 % | 83.4 % |
+| ... points called building that are building | 91.4 % | 95.1 % | 95.3 % |
+| ... building points found | 85.4 % | 86.8 % | 87.1 % |
+| ... houses found / complete, of 76 | 66 / 53 | 64 / 58 | 63 / 57 |
+| 3 Swiss drone pieces: building overlap | 94.7 % | 95.8 % | 96.0 % |
+| ... houses found / complete, of 40 | 40 / 39 | 40 / 40 | 40 / 40 |
+
+The two or three houses that are no longer found are open sun shades beside a sports field and garden sheds.

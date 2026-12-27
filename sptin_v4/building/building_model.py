@@ -4,7 +4,8 @@ drone data with colour only.
 The model (LightGBM, sptin_v4/models/building_model.txt.gz) was trained on public drone clouds labelled by people; see
 sptin_v4/models/README.md for the data, its licence and the scores. It sees shape at five sizes, height above the low
 points around and colour, and gives every 0.25 m cell a share for ground, plant, building and other. Two things change:
-  buildings are ADDED: unclassified, vegetation and fence points, where the model is sure and the patch big and wide
+  buildings are ADDED: unclassified, vegetation and fence points of whole objects that sptin_v4/building/object_judge.py calls
+  a building (without the judge: where the model is sure and the patch is big and wide)
   ground becomes vegetation where the model is very sure and it stands clear of the ground, low vegetation becomes ground
 Buildings that are already there, wires, towers and poles stay as they are.
 To train again with more examples: dev/train_building_model.py. Switch: BUILDING_MODEL in config.py.
@@ -116,8 +117,9 @@ def smooth(p, nb):
     return p / p.sum(1, keepdims=True)
 
 
-def class_share(xyz, rgb, booster, log=logger.info):
-    """Share for ground, plant, building and other, per point."""
+def cell_share(xyz, rgb, booster, extra=(), log=logger.info):
+    """Share for ground, plant, building and other, per cell. Returns the cell of each point, the cells' centres (from the
+    lowest corner of the file), the shares and the features named in extra."""
     xyz = xyz - xyz.min(0)
     inv, cnt = cells(xyz, VOX)
     C = np.column_stack([mean(inv, cnt, xyz[:, j]) for j in range(3)])
@@ -126,7 +128,7 @@ def class_share(xyz, rgb, booster, log=logger.info):
     size = C[:, :2].max(0)
     n = np.maximum(1, np.ceil(size / TILE).astype(int))
     step = size / n
-    out, done, t0 = np.zeros((len(C), 4), np.float32), 0, time.time()
+    out, more, done, t0 = np.zeros((len(C), 4), np.float32), np.zeros((len(C), len(extra)), np.float32), 0, time.time()
     home = np.minimum((C[:, :2] / np.maximum(step, 1e-9)).astype(int), n - 1)
     for a in range(n[0]):
         for b in range(n[1]):
@@ -134,13 +136,14 @@ def class_share(xyz, rgb, booster, log=logger.info):
             if mine.any():
                 lo, hi = np.array([a, b]) * step - EDGE, np.array([a + 1, b + 1]) * step + EDGE
                 see = np.flatnonzero((C[:, :2] >= lo).all(1) & (C[:, :2] <= hi).all(1))
-                X, _, nb = features(C[see], col[see])
+                X, names, nb = features(C[see], col[see])
                 p = smooth(booster.predict(X), nb)
                 out[see[mine[see]]] = p[mine[see]]
+                more[see[mine[see]]] = X[mine[see]][:, [names.index(e) for e in extra]]
             done += 1
             if n.prod() > 1:
                 log(f"building model: part {done} of {n.prod()}, {time.time() - t0:.0f} s")
-    return out[inv]
+    return inv, C, out, more
 
 
 def add_buildings(xyz, cls, share, F):
@@ -184,16 +187,28 @@ def ground_or_plant(xyz, cls, share, F):
 
 def apply_building_model(ctx, cls: np.ndarray) -> np.ndarray:
     """The pipeline step. Never stops a run: whatever is missing, the result so far is kept and the report says why."""
-    F, rep, t0 = C_.BUILDING_MODEL, {}, time.time()
+    F, J, rep, t0 = C_.BUILDING_MODEL, C_.OBJECT_JUDGE, {}, time.time()
     ctx.reports["building_model"] = rep
     if not F["enabled"] or ctx.modality != "uav_photogrammetry" or ctx.rgb is None:
         rep["skipped"] = "off, not drone data or no colour"
         return cls
     try:
         import lightgbm as lgb
+        from sptin_v4.building import object_judge as oj
         booster = lgb.Booster(model_str=gzip.decompress(MODEL.read_bytes()).decode())
-        share = class_share(ctx.xyz, ctx.rgb, booster)
-        out, new, patches = add_buildings(ctx.xyz, cls, share[:, 2], F)
+        inv, C, p, extra = cell_share(ctx.xyz, ctx.rgb, booster, oj.EXTRA)
+        share, out = p[inv], None
+        if J["enabled"] and oj.MODEL.exists():
+            try:
+                yes, jr = oj.judge(C, p, extra, oj.outline_raster(ctx, C), oj.load(), J["yes"])
+                new = yes[inv] & np.isin(cls, FREE)
+                out, patches = np.where(new, 6, cls).astype(cls.dtype), jr["buildings"]
+                rep["object_judge"] = jr
+            except Exception as exc:  # noqa: BLE001
+                rep["object_judge"] = {"skipped": f"not run: {exc!r}"}
+                logger.warning("Object judge skipped, the simpler rule decides: %r", exc)
+        if out is None:
+            out, new, patches = add_buildings(ctx.xyz, cls, share[:, 2], F)
         out, up, down = ground_or_plant(ctx.xyz, out, share, F)
     except Exception as exc:  # noqa: BLE001
         rep["skipped"] = f"not run: {exc!r}"

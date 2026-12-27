@@ -23,11 +23,17 @@ if "$ENG/bin/python" -c "import pdal, laspy, lazrs, numpy, scipy, pandas, skimag
 else
   echo ">> engine environment: Python 3.11 + PDAL + numpy/scipy stack (~1.5 GB, a few minutes)"
   "$MM" create -y -q -p "$ENG" -c conda-forge python=3.11 pdal python-pdal numpy scipy pandas \
-      scikit-image matplotlib-base laspy lazrs-python pyproj tqdm pyyaml lightgbm
+      scikit-image matplotlib-base laspy lazrs-python pyproj tqdm pyyaml lightgbm \
+      overturemaps pyarrow shapely
   "$MM" clean -a -y >/dev/null 2>&1 || true
 fi
 if ! "$ENG/bin/python" -c "import lightgbm" 2>/dev/null; then   # environments made before 4.2.4
   "$MM" install -y -q -p "$ENG" -c conda-forge lightgbm
+fi
+if [ ! -x "$ENG/bin/overturemaps" ] || ! "$ENG/bin/python" -c "import pyarrow, shapely" 2>/dev/null; then   # ... before 4.5.0
+  echo ">> building map tool (outlines of the world's buildings, small)"
+  "$MM" install -y -q -p "$ENG" -c conda-forge overturemaps pyarrow shapely \
+    || echo "!! the building map tool could not be installed: the classifier runs without the map"
 fi
 "$ENG/bin/python" -c "import pdal, laspy, lazrs, lightgbm; print('   engine OK: PDAL', pdal.__version__, '| laspy', laspy.__version__)"
 

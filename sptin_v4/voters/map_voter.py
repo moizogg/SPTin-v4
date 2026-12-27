@@ -1,16 +1,19 @@
 """Building-map voter: Overture Maps building outlines (OSM + Microsoft + Google) as building evidence.
 
 The outlines for the file's area are downloaded once with the official ``overturemaps`` CLI,
-cached on Google Drive, reprojected into the file's CRS, converted to metres and rasterized
-onto ``ctx.grid``. Every failure makes the voter abstain; it never raises.
+cached, reprojected into the file's CRS, converted to metres and rasterized
+onto ``ctx.grid``. Every failure makes the voter abstain; it never raises. The outlines are also asked for by
+sptin_v4/building/object_judge.py, which moves them to where the buildings are.
 
 Dependencies (only needed when the voter runs): ``overturemaps`` (CLI), ``pyarrow``, ``shapely``, ``pyproj``.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+import shutil
 import subprocess
 import sys
 
@@ -29,6 +32,9 @@ ATTRIBUTION = (
     "Building footprints: Overture Maps Foundation, including data from OpenStreetMap "
     "contributors (ODbL), Microsoft and Google Open Buildings.\n"
 )
+
+
+NOT_INSTALLED = "the map tool is not installed, run the setup again (tools/setup_local.sh)"
 
 
 def map_score(fraction_inside: np.ndarray) -> np.ndarray:
@@ -88,13 +94,16 @@ def rasterize_polygons(polys: list[tuple[np.ndarray, list[np.ndarray]]], grid: G
     return out
 
 
-def _read_polygons_lonlat(path: str) -> list[tuple[np.ndarray, list[np.ndarray]]]:
-    """Read Overture GeoParquet geometries as lon/lat polygon rings."""
+def _read_polygons_lonlat(path: str, box=None) -> list[tuple[np.ndarray, list[np.ndarray]]]:
+    """Read Overture GeoParquet geometries as lon/lat polygon rings, those that touch the box (west, south, east, north)."""
     import pyarrow.parquet as pq
     import shapely
 
     table = pq.read_table(path, columns=["geometry"])
     geoms = shapely.from_wkb(table.column("geometry").to_numpy(zero_copy_only=False))
+    if box is not None and len(geoms):
+        b = shapely.bounds(geoms)
+        geoms = geoms[(b[:, 0] <= box[2]) & (b[:, 2] >= box[0]) & (b[:, 1] <= box[3]) & (b[:, 3] >= box[1])]
     polys: list[tuple[np.ndarray, list[np.ndarray]]] = []
     for g in geoms:
         if g is None or g.is_empty:
@@ -104,6 +113,76 @@ def _read_polygons_lonlat(path: str) -> list[tuple[np.ndarray, list[np.ndarray]]
             polys.append((np.asarray(p.exterior.coords)[:, :2],
                           [np.asarray(r.coords)[:, :2] for r in p.interiors]))
     return polys
+
+
+def lonlat_box(crs, xmin, ymin, xmax, ymax):
+    """West, south, east, north of a box in the file's own coordinates."""
+    from pyproj import Transformer
+    lon, lat = Transformer.from_crs(_horizontal_crs(crs), "EPSG:4326", always_xy=True).transform(
+        [xmin, xmax, xmax, xmin], [ymin, ymin, ymax, ymax])
+    return float(np.min(lon)), float(np.min(lat)), float(np.max(lon)), float(np.max(lat))
+
+
+def _saved(w, s, e, n):
+    """A download made earlier that covers this box (a tiled run loads the whole cloud's area once)."""
+    for f in sorted(os.listdir(C.MAP_CACHE_DIR)):
+        try:
+            a = [float(v) for v in f[:-len(".parquet")].split("_")] if f.endswith(".parquet") else []
+        except ValueError:
+            continue
+        if len(a) == 4 and a[0] <= w + 1e-5 and a[1] <= s + 1e-5 and a[2] >= e - 1e-5 and a[3] >= n - 1e-5:
+            f = os.path.join(C.MAP_CACHE_DIR, f)
+            if os.path.getsize(f) > 0:
+                return f
+    return None
+
+
+def fetch_outlines(w, s, e, n):
+    """Building outlines of a lon/lat box as a file. Returns (file or None, "hit", "miss" or what went wrong)."""
+    os.makedirs(C.MAP_CACHE_DIR, exist_ok=True)
+    have = _saved(w, s, e, n)
+    if have:
+        return have, "hit"
+    exe = os.path.join(os.path.dirname(sys.executable), "overturemaps")
+    if os.path.exists(exe):
+        tool = [exe]
+    elif importlib.util.find_spec("overturemaps"):          # Windows
+        tool = [sys.executable, "-m", "overturemaps"]
+    elif shutil.which("overturemaps"):
+        tool = [shutil.which("overturemaps")]
+    else:
+        return None, NOT_INSTALLED
+    cache = os.path.join(C.MAP_CACHE_DIR, f"{w:.5f}_{s:.5f}_{e:.5f}_{n:.5f}.parquet")
+    part = f"{cache}.{os.getpid()}.part"
+    cmd = [*tool, "download", f"--bbox={w},{s},{e},{n}", "-f", "geoparquet", "--type=building", "-o", part]
+    try:
+        r = subprocess.run(cmd, timeout=C.MAP_DOWNLOAD_TIMEOUT_S, capture_output=True, text=True)
+        ok, err = r.returncode == 0 and os.path.exists(part) and os.path.getsize(part) > 0, (r.stderr or "")[-300:]
+    except Exception as exc:  # noqa: BLE001
+        ok, err = False, str(exc)
+    if ok:
+        os.replace(part, cache)
+        return cache, "miss"
+    if os.path.exists(part):
+        os.remove(part)
+    return None, f"download failed: {err}"
+
+
+def prefetch(las_path: str) -> str:
+    """Download the outlines for a whole file before it is cut into tiles. Returns a line for the person watching."""
+    if not C.MAP_ENABLED:
+        return "building map: switched off"
+    try:
+        import laspy
+        with laspy.open(las_path) as r:
+            crs, lo, hi = r.header.parse_crs(), r.header.mins, r.header.maxs
+        if crs is None:
+            return "building map: NOT USED, the file has no coordinate system"
+        m = 2 * C.MAP_BBOX_MARGIN_M / _horizontal_crs(crs).axis_info[0].unit_conversion_factor
+        f, how = fetch_outlines(*lonlat_box(crs, lo[0] - m, lo[1] - m, hi[0] + m, hi[1] + m))
+        return f"building map: {len(_read_polygons_lonlat(f)):,} outlines loaded" if f else f"building map: NOT USED, {how}"
+    except Exception as exc:  # noqa: BLE001
+        return f"building map: NOT USED, {exc!r}"
 
 
 def build_map_rasters(ctx: PipelineContext) -> bool:
@@ -118,46 +197,19 @@ def build_map_rasters(ctx: PipelineContext) -> bool:
         return _abstain(ctx, "no CRS in file")
     try:
         from pyproj import Transformer
-    except Exception as exc:  # noqa: BLE001
-        return _abstain(ctx, f"pyproj not available: {exc}")
-
-    try:
         hcrs = _horizontal_crs(ctx.crs)
-        f = float(ctx.xy_unit_factor)
-        m = C.MAP_BBOX_MARGIN_M
-        xmin, ymin = ctx.xyz[:, 0].min() - m, ctx.xyz[:, 1].min() - m
-        xmax, ymax = ctx.xyz[:, 0].max() + m, ctx.xyz[:, 1].max() + m
-        cx = np.array([xmin, xmax, xmax, xmin]) / f
-        cy = np.array([ymin, ymin, ymax, ymax]) / f
-        to_ll = Transformer.from_crs(hcrs, "EPSG:4326", always_xy=True)
-        lon, lat = to_ll.transform(cx, cy)
-        w, s, e, n = float(np.min(lon)), float(np.min(lat)), float(np.max(lon)), float(np.max(lat))
+        f, m = float(ctx.xy_unit_factor), C.MAP_BBOX_MARGIN_M
+        lo, hi = (ctx.xyz[:, :2].min(0) - m) / f, (ctx.xyz[:, :2].max(0) + m) / f
+        box = lonlat_box(ctx.crs, *lo, *hi)
     except Exception as exc:  # noqa: BLE001
         return _abstain(ctx, f"bbox transform failed: {exc}")
-
-    os.makedirs(C.MAP_CACHE_DIR, exist_ok=True)
-    cache = os.path.join(C.MAP_CACHE_DIR, f"{w:.5f}_{s:.5f}_{e:.5f}_{n:.5f}.parquet")
-    if os.path.exists(cache) and os.path.getsize(cache) > 0:
-        ctx.reports["map_cache"] = "hit"
-    else:
-        ctx.reports["map_cache"] = "miss"
-        exe = os.path.join(os.path.dirname(sys.executable), "overturemaps")
-        if not os.path.exists(exe):
-            exe = "overturemaps"
-        cmd = [exe, "download", f"--bbox={w},{s},{e},{n}", "-f", "geoparquet", "--type=building", "-o", cache]
-        try:
-            r = subprocess.run(cmd, timeout=C.MAP_DOWNLOAD_TIMEOUT_S, capture_output=True, text=True)
-            ok = r.returncode == 0 and os.path.exists(cache) and os.path.getsize(cache) > 0
-            err = (r.stderr or "")[-300:]
-        except Exception as exc:  # noqa: BLE001
-            ok, err = False, str(exc)
-        if not ok:
-            if os.path.exists(cache):
-                os.remove(cache)
-            return _abstain(ctx, f"download failed: {err}")
+    cache, how = fetch_outlines(*box)
+    if cache is None:
+        return _abstain(ctx, how)
+    ctx.reports["map_cache"] = how
 
     try:
-        polys_ll = _read_polygons_lonlat(cache)
+        polys_ll = _read_polygons_lonlat(cache, box)
     except Exception as exc:  # noqa: BLE001
         return _abstain(ctx, f"could not read outlines: {exc}")
     if len(polys_ll) < C.MAP_MIN_BUILDINGS_IN_BBOX:

@@ -262,6 +262,7 @@ def main() -> None:
     print(f"\n=== {stem}: done in {secs / 60:.1f} min ===")
     print(f"points {s.get('points'):,} | sensor: {s.get('modality')} | density {float(s.get('density_pts_m2', 0)):.0f} pts/m2"
           f" | grid {s.get('grid_res_m')} m | ground from: {s.get('ground_source')}")
+    print(f"building map: {str(s.get('map_n_buildings')) + ' outlines used' if s.get('map_ok') else 'NOT USED, ' + str(s.get('map_status'))}")
     print(f"SPT (DALES) voted: {'yes' if s.get('dales_ok') else 'NO - ' + str(s.get('dales_status'))}"
           f" | peak memory {s.get('peak_rss_gb')} GB")
     shares = s.get("class_share") or {}
