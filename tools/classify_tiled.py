@@ -487,7 +487,7 @@ def main() -> None:
     out_path, ok, cls = merge(a.las, p, results, os.path.join(out_dir, f"{stem}_v4{ext}"))
     _phase("done")
     names = {1: "unclassified", 2: "ground", 3: "low veg", 4: "medium veg", 5: "high veg", 6: "building",
-             14: "wire", 15: "tower", 20: "fence", 64: "pole"}
+             14: "wire", 15: "tower", 17: "bridge", 20: "fence", 64: "pole"}
     u, c = np.unique(cls, return_counts=True)
     print(f"\n=== {stem}: done in {(time.time() - t0) / 60:.1f} min ===")
     print("classes: " + "  ".join(f"{names.get(int(v), v)} {100 * n / len(cls):.1f}%" for v, n in zip(u, c)))

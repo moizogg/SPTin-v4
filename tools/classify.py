@@ -34,7 +34,7 @@ RATES = {"airborne_lidar": {"read": 0.4, "ground": 0.6, "features": 0.3, "raster
                                 "finalize": 0.2, "write": 0.2, "verify": 0.4}}
 ORDER = list(RATES["airborne_lidar"])
 NAMES = {1: "unclassified", 2: "ground", 3: "low veg", 4: "medium veg", 5: "high veg", 6: "building",
-         14: "wire", 15: "tower", 20: "fence", 64: "pole"}
+         14: "wire", 15: "tower", 17: "bridge", 20: "fence", 64: "pole"}
 
 
 def _fmt(sec: float) -> str:

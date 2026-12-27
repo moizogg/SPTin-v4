@@ -21,7 +21,7 @@ from sptin_v4 import config as C  # noqa: E402
 
 CLASSES = {1: ("unclassified", "#9e9e9e"), 2: ("ground", "#d8c3a0"), 3: ("low vegetation", "#b5dd8b"),
            4: ("medium vegetation", "#5fb04c"), 5: ("high vegetation", "#1d6b2c"), 6: ("building", "#d9483b"),
-           14: ("wire", "#0033ff"), 15: ("tower", "#ff00d4"), 20: ("fence / wall", "#f2a900"), 64: ("pole", "#00c2d1")}
+           14: ("wire", "#0033ff"), 15: ("tower", "#ff00d4"), 17: ("bridge", "#7a00c8"), 20: ("fence / wall", "#f2a900"), 64: ("pole", "#00c2d1")}
 THIN = (64, 15, 14)      # drawn last, one pixel wider
 MAX_PX = 1500
 

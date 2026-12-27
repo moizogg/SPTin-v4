@@ -2,6 +2,16 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.4.1
+
+Base: 4.4.0. No new dependency, no new model.
+Files: new `sptin_v4/building/last_check.py`; changed `sptin_v4/wires/wire_support.py`, `sptin_v4/run_v4.py`, `sptin_v4/config.py`, `sptin_v4/version.py`, `tools/classify.py`, `tools/classify_tiled.py`, `tools/previews.py`.
+
+- **New output class 17, bridge deck** (the standard LAS code). Long narrow decks among the building points that run on into the ground at one end and have lower ground on both sides. Checked on 6 km2 of the official Swiss city scan: no house taken for a bridge. Many real bridges there are not recognised and stay building. The pieces of a deck that come out as ground stay ground. Switch: `BRIDGE_ENABLED`.
+- Drone data: gutters, railings and crane arms are no longer wires. A real wire is a thin line, these are strips. Crane arms that are not green stay unclassified.
+- Drone data: a tower that touches a building and does not stick out of it becomes building (`TOWER_ROOF_CHECK`).
+- `run_summary.json`: new entries `bridges`, `towers_on_roofs`, `crane_points`; new decisions `strip` and `beside a strip` in `wire_support`.
+
 ## 4.4.0
 
 Base: 4.3.0. Drone data with colour only. No new dependency.

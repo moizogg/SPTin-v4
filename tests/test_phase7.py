@@ -113,7 +113,7 @@ def run_phase7(ctx):
     print("fence calibration:", ctx.reports.get("fence_calibration"), "| SPT agreement:", ctx.reports.get("spt_agreement"),
           "| continuity joins:", ctx.reports.get("fence_continuity_joins"))
     print("tidy class 1:", ctx.reports.get("tidy_unclassified"))
-    share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 14, 15, 20, 64)}
+    share = {c: float(np.mean(lab == c)) for c in (1, 2, 3, 4, 5, 6, 14, 15, 17, 20, 64)}
     print("class shares: " + "  ".join(f"{c}:{v:.1%}" for c, v in share.items()))
     if len(seg):
         with __import__("pandas").option_context("display.width", 200):

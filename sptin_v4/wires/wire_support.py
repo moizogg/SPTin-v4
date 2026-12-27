@@ -16,6 +16,9 @@ line-like, and SPT does not see wire / pole there.
 Rule 3, "no sign of a wire" (drone data, only where SPT is reliable in this file): the points are not line-like
 and SPT sees no wire or pole at all. Railings and bush tops in one row can pass the curve fit by chance.
 
+Rule 4, "strip" (drone data): a wire in a photo cloud is a thin line. Where the median point is not line-like, the
+"wire" is a strip: a gutter, a railing or the arm of a crane, which SPT calls wire. Lines running along a strip go too.
+
 Too few points = no evidence = the span is kept.
 """
 from __future__ import annotations
@@ -94,6 +97,21 @@ def decide(m: dict, spt_reliable: bool = False) -> str:
     return "wire"
 
 
+def _along(a: dict, b: dict, free: bool) -> bool:
+    """Span ``a`` runs beside span ``b``: same direction, and most of it within WIRE_STRIP_BESIDE_M. Above and below a strip
+    in open air (``free``: no building beside it) the reach is WIRE_STRIP_CABLE_M: the cable that holds a crane arm."""
+    if abs(float(a["u"] @ b["u"])) < 0.97:
+        return False
+    s = np.linspace(a["smin"], a["smax"], 20)
+    z = a["poly"][0] * s * s + a["poly"][1] * s + a["poly"][2] + a["o"][2] - b["o"][2]
+    d = a["o"][:2] + a["c"] + s[:, None] * a["u"] - b["o"][:2] - b["c"]
+    t, lat = d @ b["u"], d @ np.array([-b["u"][1], b["u"][0]])
+    zb = b["poly"][0] * t * t + b["poly"][1] * t + b["poly"][2]
+    up = C.WIRE_STRIP_CABLE_M if free else C.WIRE_STRIP_BESIDE_M
+    near = (t >= b["smin"] - 2) & (t <= b["smax"] + 2) & (np.abs(lat) <= C.WIRE_STRIP_BESIDE_M) & (np.abs(z - zb) <= up)
+    return float(near.mean()) >= 0.5
+
+
 def _on_span(ctx, sp, pts, slack: float = 0.02) -> np.ndarray:
     s, lat, dz = _side_coords(ctx, sp, pts)
     lo = sp["smin"] - max(sp["walk"][0], C.WIRE_EXTEND_M) - 0.1
@@ -115,28 +133,48 @@ def check_spans(ctx) -> None:
         from sptin_v4.vegetation.veg_engine import spt_tree_trust
         spt_tree_trust(ctx)
         reliable = bool(ctx.reports["spt_tree_trust"]["trusted"])
-    kept, dropped, roof, rep = [], [], [], []
-    for sp in spans:
-        m = measure(ctx, sp, index)
-        verdict = decide(m, reliable)
+    kept, dropped, roof, crane, rep = [], [], [], [], []
+    found = [measure(ctx, sp, index) for sp in spans]
+    verdicts = [decide(m, reliable) for m in found]
+    if ctx.modality == "uav_photogrammetry":
+        verdicts = ["strip" if v == "wire" and m["linearity"] < C.WIRE_STRIP_MAX_LINEARITY else v for v, m in zip(verdicts, found)]
+        strips = [(sp, m["building_beside"] < 0.5) for sp, m, v in zip(spans, found, verdicts) if v == "strip"]
+        verdicts = ["beside a strip" if v == "wire" and any(_along(sp, t, f) for t, f in strips) else v
+                    for sp, v in zip(spans, verdicts)]
+    for sp, m, verdict in zip(spans, found, verdicts):
         out = verdict != "wire"
         (dropped if out else kept).append(sp)
         if out:
             roof.append(m["building_beside"] >= 0.5)
+            crane.append("strip" in verdict)
         mid = sp["o"][:2] + sp["c"] + sp["u"] * (sp["smin"] + sp["smax"]) / 2
         rep.append({"x": round(float(mid[0]), 1), "y": round(float(mid[1]), 1),
                     "length_m": round(sp["smax"] - sp["smin"], 1), **m, "decision": verdict})
     wire = np.flatnonzero(ctx.labels == C.CLS_WIRE)
     back = np.zeros(wire.size, bool)
-    to_roof = np.zeros(wire.size, bool)
-    for sp, is_roof in zip(dropped, roof):
+    to_roof, machine = np.zeros(wire.size, bool), np.zeros(wire.size, bool)
+    green, steel = None, []
+    if ctx.rgb is not None and any(k for k in crane):
+        from sptin_v4.vegetation.veg_engine import is_green
+        green = is_green(ctx)
+    for sp, is_roof, is_strip in zip(dropped, roof, crane):
         on = _on_span(ctx, sp, wire)
         back |= on
+        if is_strip and not is_roof and green is not None and on.any() and green[wire[on]].mean() < C.WIRE_STRIP_MAX_GREEN:
+            machine |= on                        # steel high in the air (a crane): not a plant, no class of its own
+            pts = index.corridor(sp["o"], sp, C.WIRE_STRIP_BODY_M, 1.0, 1.0)
+            _, lat, dz = _side_coords(ctx, sp, pts)
+            body = (np.hypot(lat, dz) <= C.WIRE_STRIP_BODY_M) & ~green[pts] & ~ctx.is_ground[pts] \
+                & np.isin(ctx.labels[pts], (C.CLS_UNDECIDED, C.CLS_WIRE))
+            steel.append(pts[body])
         if is_roof:
             to_roof |= on
     for sp in kept:
         back &= ~_on_span(ctx, sp, wire)
-    ctx.labels[wire[back]] = np.where(to_roof[back], C.CLS_BUILDING, C.CLS_UNDECIDED)
+    ctx.labels[wire[back]] = np.where(to_roof[back], C.CLS_BUILDING, np.where(machine[back], C.CLS_UNCLASSIFIED, C.CLS_UNDECIDED))
+    if steel:                                    # the last step (building/last_check.py) puts these back to unclassified
+        ctx.steel = np.unique(np.concatenate(steel))
+        ctx.labels[ctx.steel[ctx.labels[ctx.steel] == C.CLS_UNDECIDED]] = C.CLS_UNCLASSIFIED
     ctx.wire_spans = kept
     ctx.reports["wire_support"] = rep
     ctx.reports["wires"].update(spans=len(kept), points=int((~back).sum()), dropped_spans=len(dropped),

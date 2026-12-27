@@ -126,6 +126,9 @@ def run_pipeline(ctx: PipelineContext) -> np.ndarray:
     with _Timer(ctx, "building_model"):
         from sptin_v4.building.building_model import apply_building_model
         cls = apply_building_model(ctx, cls)
+    with _Timer(ctx, "last_check"):
+        from sptin_v4.building.last_check import apply_last_check
+        cls = apply_last_check(ctx, cls)
     # class shares for the summary: after the last step that changes classes
     ctx.reports["class_share"] = {int(c): round(float(np.mean(cls == c)), 5) for c in C.ALLOWED_OUTPUT_CLASSES}
     if C.WRITE_DEBUG_PNGS:
