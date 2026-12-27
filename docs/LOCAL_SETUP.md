@@ -54,6 +54,18 @@ bash tools/sptin.sh ~/data/myfile.las
 At the end it reports sensor type, density, whether SPT voted, class shares, wires/towers/poles, time per
 stage and the bit-exact check, and puts **`$SPTIN_HOME/results/myfile_v4.laz`** plus a preview picture there.
 
+## Check the doubtful buildings
+
+Drone clouds with colour also get `results/myfile_v4_check.html` (and `myfile_v4_check.npz`, keep it beside the LAZ). Open
+the page in any browser, no internet needed. It shows each doubtful building from above and in 3D: answer with Y, N or the
+space bar, stop whenever you like, then copy the code. Put it into the result:
+
+```bash
+$SPTIN_HOME/envs/engine/bin/python -m tools.check_buildings apply $SPTIN_HOME/results/myfile_v4.laz CODE
+```
+
+This writes `myfile_v4_checked.laz`; the first result stays as it is.
+
 ## Folder layout
 
 ```

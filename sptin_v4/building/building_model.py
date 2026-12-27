@@ -200,10 +200,11 @@ def apply_building_model(ctx, cls: np.ndarray) -> np.ndarray:
         share, out = p[inv], None
         if J["enabled"] and oj.MODEL.exists():
             try:
-                yes, jr = oj.judge(C, p, extra, oj.outline_raster(ctx, C), oj.load(), J["yes"])
+                yes, jr, state = oj.judge(C, p, extra, oj.outline_raster(ctx, C), oj.load(), J["yes"])
                 new = yes[inv] & np.isin(cls, FREE)
                 out, patches = np.where(new, 6, cls).astype(cls.dtype), jr["buildings"]
                 rep["object_judge"] = jr
+                ctx.judge = {"inv": inv, "p": p, **state}          # for sptin_v4/building/doubts.py
             except Exception as exc:  # noqa: BLE001
                 rep["object_judge"] = {"skipped": f"not run: {exc!r}"}
                 logger.warning("Object judge skipped, the simpler rule decides: %r", exc)

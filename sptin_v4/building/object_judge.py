@@ -169,8 +169,14 @@ def load():
     return [lgb.Booster(model_str=s) for s in gzip.decompress(MODEL.read_bytes()).decode().split(JOIN)]
 
 
+def answers(G, L, mapped, models, rng):
+    """How sure the judge is that each object of the label image is a building."""
+    F, ids = measure(G, L, mapped, rng)
+    return ids, np.mean([m.predict(F) for m in models], 0) if len(ids) else np.zeros(0)
+
+
 def judge(C, p, E, outline, models, yes):
-    """Per cell: does it belong to an object the judge calls a building? And a small report."""
+    """Per cell: does it belong to an object the judge calls a building? Then a small report, and what the check page needs."""
     G = rasters(C, p, E)
     rep, mapped = {}, None
     if outline is not None:
@@ -179,15 +185,15 @@ def judge(C, p, E, outline, models, yes):
     score, rng = np.zeros(G["z"].shape), np.random.default_rng(0)
     for cut in CUTS:
         L, n = objects(G, cut)
-        F, ids = measure(G, L, mapped, rng)
+        ids, sure = answers(G, L, mapped, models, rng)
         if len(ids):
             v = np.zeros(n + 1)
-            v[ids] = np.mean([m.predict(F) for m in models], 0)
+            v[ids] = sure
             score += v[L] / len(CUTS)
         if cut == CUTS[0]:
-            rep["objects"] = len(ids)
+            rep["objects"], loose = len(ids), (L, ids, sure)
     good = score > yes
     rep["buildings"] = int(nd.label(good)[1])
     good = nd.binary_dilation(good)
     ij = G["ij"]
-    return good[ij[:, 0], ij[:, 1]] & (p[:, 2] > CUTS[0]), rep
+    return good[ij[:, 0], ij[:, 1]] & (p[:, 2] > CUTS[0]), rep, {"G": G, "loose": loose, "mapped": mapped, "models": models}

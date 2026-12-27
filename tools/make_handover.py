@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOLS = ["__init__.py", "viewer_worker.py", "previews.py"]
+TOOLS = ["__init__.py", "viewer_worker.py", "previews.py", "check_buildings.py", "check_page.html"]
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 
 

@@ -288,6 +288,10 @@ BUILDING_MODEL = {"enabled": True, "sure": 0.6, "min_m2": 6.0, "wide_m": 2.0, "m
 # Whole objects are judged before they become building (sptin_v4/building/object_judge.py). yes: how sure the judge must be;
 # on places it never saw, 0.3 to 0.6 give nearly the same result
 OBJECT_JUDGE = {"enabled": True, "yes": 0.4}
+# Doubtful buildings saved for the check page (sptin_v4/building/doubts.py), changes no class. unsure: the judge's answers that
+# are shown; map_min_m2: mapped houses without a building; rest_*: the second round, other raised things that are no plants
+DOUBTS = {"enabled": True, "unsure": (0.15, 0.85), "map_min_m2": 12.0, "rest_min_h": 1.7, "rest_max_plant": 0.3,
+          "rest_min_m2": 8.0, "picture_px": 400}
 # Roofs built into a hillside that came out as ground (sptin_v4/building/slope_roofs.py), hilly drone files with colour.
 # Four test files: 7 level slabs with such a drop, 6 lawns (green 50-79) and 1 roof (green -8)
 SLOPE_ROOFS = {"enabled": True, "min_green_trees": 0.7, "cell_m": 0.5, "max_spread_m": 0.06, "max_step_m": 0.05,

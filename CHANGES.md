@@ -2,6 +2,20 @@
 
 Each hand-over to the viewer team: the version in `sptin_v4/version.py`, the files changed, behaviour changes, new dependencies, models or input fields.
 
+## 4.6.0
+
+Base: 4.5.0. No new dependency, no new model.
+Files: new `sptin_v4/building/doubts.py`, `tools/check_buildings.py`, `tools/check_page.html`, `tests/test_check_buildings.py`; changed `sptin_v4/building/object_judge.py`, `sptin_v4/building/building_model.py`, `sptin_v4/context.py`, `sptin_v4/run_v4.py`, `sptin_v4/config.py`, `sptin_v4/version.py`, `tools/classify.py`, `tools/classify_tiled.py`, `tools/make_handover.py`, `docs/LOCAL_SETUP.md`.
+
+- **Check page for doubtful buildings** (drone data with colour). The classes of a run are the same as in 4.5.0. In addition every run saves the buildings it is not sure about, and writes `<name>_v4_check.html` next to the LAZ: one page that works offline in any browser. It shows each one from above and in 3D, a person answers yes, no or not sure and gets a short code at the end. Stopping early is fine, the biggest come first.
+- **Put the answers in:** `python -m tools.check_buildings apply <name>_v4.laz CODE` writes `<name>_v4_checked.laz`. Only classes change, the first result stays. `<name>_v4_check.npz` must lie beside the LAZ. A code from another result is refused.
+- Two rounds. The first has what the program is unsure about, and houses of the building map that the result does not have. The second is optional: other raised things that are no plants, where a few missed sheds hide among walls and cars.
+- Tiled runs get one page for the whole cloud. A building on a tile border is asked once and the answer reaches all of it. The backup keeps what the page needs.
+- Tested on eight public pieces that the models had not learned, with answers taken from the true classes (82 buildings of 12 m2 or more, 15 ha): missed 14 and wrongly added 9 before; after the first round (102 answers) missed 9, wrongly added 0; after both (159 answers) missed 5, wrongly added 0. Building overlap 83.3 %, then 87.0 %, then 88.9 %.
+- Known: the page can only ask about what the program noticed. Three of the 5 that stay missed are less than 1 m high. Clouds without colour get no page.
+- The run folder has the new file `doubts.npz` (pictures and points of every doubtful object, for a viewer that wants its own page), `run_summary.json` the new entry `doubts` (`to_check`, `second_round`).
+- Switch: `enabled` in `DOUBTS` (`sptin_v4/config.py`).
+
 ## 4.5.0
 
 Base: 4.4.1. **New dependencies:** `overturemaps`, `pyarrow`, `shapely` (`tools/setup_local.sh` adds them, also to an existing installation: run it again; Windows: `requirements-windows.txt`). Without them the classifier runs as before, without the map.

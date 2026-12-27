@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check the buildings</title>
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1c211e;--soft:#626b65;--line:#d9ddd9;--yes:#1f7a4d;--no:#b23a2e;--mark:#ffd400;--pic:#23282a}
+@media (prefers-color-scheme:dark){:root{--bg:#161a18;--card:#1f2422;--ink:#eceeec;--soft:#a2aba5;--line:#353c38;--yes:#2f9d66;--no:#cf5546}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;min-height:100dvh}
+header{display:flex;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+header .count{color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.bar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;min-width:40px}
+.bar i{display:block;height:100%;width:0;background:var(--yes)}
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:14px 20px 18px;width:100%;max-width:1280px;margin:0 auto}
+.views{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+figure{margin:0;display:flex;flex-direction:column;min-height:0;min-width:0}
+figcaption{color:var(--soft);font-size:14px;padding-bottom:6px;display:flex;justify-content:space-between;gap:10px}
+figcaption button{border:0;background:none;color:inherit;font:inherit;text-decoration:underline;padding:0;cursor:pointer}
+.frame{position:relative;flex:1;min-height:0;border-radius:8px;overflow:hidden;background:var(--pic)}
+.frame canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#solid{cursor:grab;touch-action:none}#solid:active{cursor:grabbing}
+.ask{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.ask h1{font-size:22px;line-height:1.25;margin:0;font-weight:650}
+.ask p{margin:3px 0 0;color:var(--soft);font-size:15px}
+.keys{display:flex;gap:10px}
+.keys button,.big{font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:12px 20px;min-width:96px;cursor:pointer}
+.keys .y{background:var(--yes);border-color:var(--yes);color:#fff}
+.keys .n{background:var(--no);border-color:var(--no);color:#fff}
+.keys button.was{outline:3px solid var(--ink);outline-offset:2px}
+.keys small{display:block;font-weight:400;font-size:12px;opacity:.85}
+.keys .plain{min-width:0;padding:12px 14px}
+button:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+.hint{color:var(--soft);font-size:14px;margin:0}
+#end{display:none;overflow:auto;gap:18px}
+#end h1{margin:6px 0 0;font-size:26px}
+#end p{margin:0;max-width:64ch}
+#code{width:100%;height:84px;font:14px/1.4 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:10px;resize:vertical}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.big.go{background:var(--yes);border-color:var(--yes);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.grid button{padding:0;border:0;background:none;cursor:pointer;font:13px/1.3 inherit;font-family:inherit;color:var(--ink);text-align:left}
+.grid img{width:100%;aspect-ratio:1;display:block;border-radius:6px;border:4px solid var(--line)}
+.grid .y img{border-color:var(--yes)}.grid .n img{border-color:var(--no)}
+body.done #work{display:none}body.done #end{display:flex}
+@media (max-width:760px){header{padding:10px 14px}header .name{display:none}main{padding:12px 14px}.views{grid-template-columns:1fr;grid-auto-rows:minmax(230px,1fr)}.keys{width:100%}.keys button{flex:1;min-width:0;padding:12px 6px}.hint.k,.keys small{display:none}.ask h1{font-size:19px}}
+</style>
+</head>
+<body>
+<header><span class="name" id="name"></span><div class="bar"><i id="bar"></i></div><span class="count" id="count"></span><button class="big" id="stop" style="padding:6px 14px;min-width:0">Finish</button></header>
+<main id="work">
+  <div class="views">
+    <figure><figcaption><span id="cap">From above</span><button id="lineBtn">Hide the yellow line</button></figcaption><div class="frame"><canvas id="top"></canvas></div></figure>
+    <figure><figcaption><span>In 3D, drag to turn it</span><span>scroll to zoom</span></figcaption><div class="frame"><canvas id="solid"></canvas></div></figure>
+  </div>
+  <div class="ask">
+    <div><h1>Is the thing inside the yellow line a building?</h1><p id="facts"></p></div>
+    <div class="keys">
+      <button class="plain" id="back">Back<small>&larr; key</small></button>
+      <button class="n" data-a="n">No<small>N key</small></button>
+      <button class="y" data-a="y">Yes<small>Y key</small></button>
+      <button data-a=".">Not sure<small>space bar</small></button>
+    </div>
+  </div>
+  <p class="hint">Yes: house, garage, shed, greenhouse, roof on posts. No: tree, hedge, car, wall, crane, pile. Half building, half tree: not sure.</p>
+</main>
+<main id="end">
+  <h1 id="endHead"></h1>
+  <p id="endText"></p>
+  <textarea id="code" readonly aria-label="Your answers as a code"></textarea>
+  <div class="row"><button class="big go" id="copy">Copy the code</button><button class="big" id="save">Save as a file</button><button class="big" id="more"></button></div>
+  <p class="hint">Click a picture to change its answer. Green: building, red: no building, grey: stays as the program had it.</p>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+const D=/*DATA*/null;
+const $=i=>document.getElementById(i),I=D.items,N1=I.filter(r=>r.p===1).length,mem="check-"+D.key;
+let A=I.map(()=>""),at=0,round=N1?1:2,line=true,single=false;
+try{const s=JSON.parse(localStorage.getItem(mem)||"null");if(s&&s.length===I.length)A=s}catch(e){}
+if(A.slice(N1).some(a=>a))round=2;
+const last=()=>round===1?N1:I.length;
+const keep=()=>{try{localStorage.setItem(mem,JSON.stringify(A))}catch(e){}};
+$("name").textContent=D.name;
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let img=new Image(),P=null,yaw=.7,tilt=.65,zoom=1;
+
+function fit(c){const r=c.getBoundingClientRect(),q=window.devicePixelRatio||1,w=Math.max(1,Math.round(r.width*q)),h=Math.max(1,Math.round(r.height*q));if(c.width!==w||c.height!==h){c.width=w;c.height=h}return c.getContext("2d")}
+function drawTop(){const c=$("top"),g=fit(c),s=Math.min(c.width,c.height),x0=(c.width-s)/2,y0=(c.height-s)/2;g.clearRect(0,0,c.width,c.height);if(img.complete&&img.naturalWidth)g.drawImage(img,x0,y0,s,s);
+  if(line)for(const [col,w] of [["rgba(0,0,0,.65)",5],["#ffd400",2.5]]){g.strokeStyle=col;g.lineWidth=w*(window.devicePixelRatio||1);g.lineJoin="round";for(const l of I[at].l){g.beginPath();for(let i=0;i<l.length;i+=2)g[i?"lineTo":"moveTo"](x0+l[i]*s/100,y0+l[i+1]*s/100);g.closePath();g.stroke()}}
+  const m=I[at].w,bar=m>40?10:5,q=window.devicePixelRatio||1;g.fillStyle="#fff";g.strokeStyle="rgba(0,0,0,.7)";g.lineWidth=3*q;const bx=x0+12*q,by=y0+s-14*q;g.fillRect(bx,by,bar/m*s,3*q);g.font=`600 ${13*q}px system-ui`;g.strokeText(bar+" m",bx,by-6*q);g.fillText(bar+" m",bx,by-6*q)}
+function points(){const v=new Int16Array(bytes(I[at].c).buffer),n=v.length/4,o={n,mine:I[at].n,x:new Float32Array(n),y:new Float32Array(n),z:new Float32Array(n),c:new Array(n)};let r=1;
+  for(let i=0;i<n;i++){o.x[i]=v[4*i]/100;o.y[i]=v[4*i+1]/100;o.z[i]=v[4*i+2]/100;const q=v[4*i+3]&65535;let a=(q>>11)*8.2,b=(q>>5&63)*4.05,e=(q&31)*8.2;if(i>=o.mine){const m=(a+b+e)/3;a=(a*.45+m*.55)*.7+22;b=(b*.45+m*.55)*.7+22;e=(e*.45+m*.55)*.7+22}else{a=a*.82+46;b=b*.82+46;e=e*.82+40}o.c[i]=`rgb(${a|0},${b|0},${e|0})`;if(i<o.mine)r=Math.max(r,Math.hypot(o.x[i],o.y[i]))}
+  o.r=r+4;const zs=[...o.z.slice(0,Math.max(o.mine,1))].sort((a,b)=>a-b);o.mid=zs[zs.length>>1]/2;return o}
+function drawSolid(){if(!P)return;const c=$("solid"),g=fit(c),W=c.width,H=c.height,s=Math.min(W,H)/2/P.r*1.12*zoom,cy=Math.cos(yaw),sy=Math.sin(yaw),ct=Math.cos(tilt),st=Math.sin(tilt),n=P.n,d=new Float32Array(n),X=new Float32Array(n),Y=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=P.x[i]*cy-P.y[i]*sy,b=P.x[i]*sy+P.y[i]*cy,z=P.z[i]-P.mid;X[i]=W/2+a*s;Y[i]=H/2-(b*st+z*ct)*s;d[i]=b*ct-z*st}
+  const o=Uint32Array.from({length:n},(_,i)=>i).sort((a,b)=>d[b]-d[a]),dot=(area,k)=>Math.max(2,Math.min(11,s*Math.sqrt(area/Math.max(k,1))*1.5)),q1=dot(I[at].a*1.3,P.mine),q2=Math.max(q1,Math.min(7,s*.2));g.fillStyle="#23282a";g.fillRect(0,0,W,H);for(const i of o){const q=i<P.mine?q1:q2;g.fillStyle=P.c[i];g.fillRect(X[i]-q/2,Y[i]-q/2,q,q)}}
+function show(){document.body.classList.remove("done");const r=I[at];img=new Image();img.onload=drawTop;img.src="data:image/jpeg;base64,"+r.i;P=points();yaw=.7;tilt=.65;zoom=1;
+  const from=round===1||at<N1?0:N1,to=at<N1?N1:I.length;$("count").textContent=`${at-from+1} of ${to-from}`;$("bar").style.width=100*(at-from)/(to-from)+"%";
+  $("facts").textContent=`${r.a>=20?Math.round(r.a):r.a} m², ${r.h<.5?"almost flat on the ground":"about "+r.h.toFixed(1)+" m high"}. `+(r.b?"The program made it a building.":r.kind==="map"?"The program made it no building, but the map has one here.":"The program made it no building.");
+  document.querySelectorAll(".keys [data-a]").forEach(b=>b.classList.toggle("was",A[at]===b.dataset.a));drawTop();drawSolid()}
+function say(a){A[at]=a;keep();if(single){single=false;return finish()}at++;at<last()?show():finish()}
+const code=()=>"check-"+D.key+"-"+A.map(a=>a||".").join("");
+function finish(){document.body.classList.add("done");const y=A.filter(a=>a==="y").length,n=A.filter(a=>a==="n").length,open=A.slice(0,last()).filter(a=>!a).length;
+  $("bar").style.width="100%";$("count").textContent=`${y+n} answered`;$("endHead").textContent=open?`Stopped early, ${open} not answered`:"All checked";
+  $("endText").textContent=`${y} yes, ${n} no. The rest stays as the program had it. This code holds your answers, copy it and put it into the apply step to get the corrected file.`;
+  $("code").value=code();const m=$("more"),left=I.length-N1;m.hidden=!open&&(round===2||!left);m.textContent=open?"Go on checking":`Look for missed small sheds too (${left} more)`;
+  $("grid").replaceChildren(...I.slice(0,last()).map((r,i)=>{const b=document.createElement("button"),p=new Image();b.className=A[i]==="y"?"y":A[i]==="n"?"n":"";p.src="data:image/jpeg;base64,"+r.i;p.loading="lazy";p.alt="";b.append(p,`${i+1}: ${A[i]==="y"?"building":A[i]==="n"?"no building":"as it was"}`);b.onclick=()=>{at=i;single=true;show()};return b}))}
+function back(){if(single){single=false;finish()}else if(at>0){at--;show()}}
+function toggle(){line=!line;$("lineBtn").textContent=line?"Hide the yellow line":"Show the yellow line";drawTop()}
+document.querySelectorAll(".keys [data-a]").forEach(b=>b.onclick=()=>say(b.dataset.a));
+$("back").onclick=back;$("stop").onclick=finish;$("lineBtn").onclick=toggle;
+$("more").onclick=()=>{const i=A.slice(0,last()).findIndex(a=>!a);if(i>=0)at=i;else{round=2;at=N1}show()};
+$("copy").onclick=async()=>{const t=$("code");let ok=false;try{await navigator.clipboard.writeText(t.value);ok=true}catch(e){t.select();try{ok=document.execCommand("copy")}catch(_){}}$("copy").textContent=ok?"Copied":"Select the code and copy it";setTimeout(()=>$("copy").textContent="Copy the code",2500)};
+$("save").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([code()],{type:"text/plain"}));a.download=D.name.replace(/\.[^.]+$/,"")+"_answers.txt";a.click()};
+addEventListener("keydown",e=>{if(document.body.classList.contains("done")||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();if(k==="y")say("y");else if(k==="n")say("n");else if(k===" ")say(".");else if(k==="arrowleft"||k==="backspace")back();else if(k==="o")toggle();else return;e.preventDefault()});
+const S=$("solid");let hold=null;
+S.onpointerdown=e=>{hold=[e.clientX,e.clientY];S.setPointerCapture(e.pointerId)};S.onpointerup=S.onpointercancel=()=>hold=null;
+S.onpointermove=e=>{if(!hold)return;yaw+=(e.clientX-hold[0])*.01;tilt=Math.max(-.05,Math.min(1.57,tilt+(e.clientY-hold[1])*.01));hold=[e.clientX,e.clientY];requestAnimationFrame(drawSolid)};
+S.addEventListener("wheel",e=>{e.preventDefault();zoom=Math.max(.6,Math.min(5,zoom*Math.exp(-e.deltaY*.0015)));requestAnimationFrame(drawSolid)},{passive:false});
+new ResizeObserver(()=>{if(!document.body.classList.contains("done")){drawTop();drawSolid()}}).observe(document.querySelector(".views"));
+at=A.slice(0,last()).findIndex(a=>!a);if(at<0){at=0;finish()}else show();
+</script>
+</body>
+</html>

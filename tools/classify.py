@@ -125,6 +125,7 @@ def main() -> None:
     ap.add_argument("--spt", action="store_true", help="first compute SPT (DALES) probabilities on the GPU if not cached")
     ap.add_argument("--spt-python", default="/content/spt_env/bin/python")
     ap.add_argument("--beat", type=float, default=10.0, help="seconds between status lines")
+    ap.add_argument("--no-check-page", action="store_true", help="used for tiles: the page is made once for the whole cloud")
     ap.add_argument("--spt-only", action="store_true", help="only compute (and cache) the SPT probabilities, then stop")
     a = ap.parse_args()
 
@@ -280,6 +281,13 @@ def main() -> None:
     for n in dict.fromkeys(notes):
         print("note:", n)
     out = s.get("output")
+    if out and not a.no_check_page:
+        from tools.check_buildings import make, report
+        try:
+            made = make({None: os.path.join(out_dir, "doubts.npz")}, out)
+            print(report(made))
+        except Exception as exc:  # noqa: BLE001
+            print(f"check page: could not be made, the result itself is fine: {exc!r}")
     if out and a.copy_to:
         os.makedirs(a.copy_to, exist_ok=True)
         dst = os.path.join(a.copy_to, os.path.basename(out))
@@ -287,6 +295,10 @@ def main() -> None:
         prev = os.path.join(out_dir, "classes_preview.png")
         if os.path.exists(prev):
             shutil.copy2(prev, os.path.join(a.copy_to, f"{stem}_preview.png"))
+        for q in ("_check.html", "_check.npz"):
+            q = os.path.splitext(out)[0] + q
+            if os.path.exists(q):
+                shutil.copy2(q, a.copy_to)
         print(f"LAZ: {dst} ({os.path.getsize(dst) / 1e6:.0f} MB)")
     print(f"preview: {os.path.join(out_dir, 'classes_preview.png')} | full log: {log_path}")
 

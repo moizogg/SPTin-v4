@@ -178,6 +178,9 @@ def run_v4(in_path: str) -> str:
     with _Timer(ctx, "ground"):
         run_ground(ctx)
     cls = run_pipeline(ctx)
+    from sptin_v4.building.doubts import save_doubts
+    with _Timer(ctx, "doubts"):
+        _safe(ctx, "doubts", lambda c: save_doubts(c, cls))
     out = os.path.join(ctx.out_dir, f"{ctx.stem}_v4.{C.OUTPUT_EXT}")
     with _Timer(ctx, "write"):
         out = write_classified(in_path, out, cls)

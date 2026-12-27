@@ -35,7 +35,7 @@ def main():
     for name, outline in (("no map", None), ("map", np.zeros((80, 80), bool))):
         if outline is not None:
             outline[6:26, 8:24] = True                              # the house, drawn 2 m to one side and 1 m to the other
-        yes, rep = oj.judge(X, p, E, outline, models, C.OBJECT_JUDGE["yes"])
+        yes, rep, _ = oj.judge(X, p, E, outline, models, C.OBJECT_JUDGE["yes"])
         print(f"{name}: house {yes[house].mean():.0%}, tree {yes[tree].mean():.0%}, {rep}")
         assert yes[house].mean() > .95 and yes[tree].mean() < .05 and not yes[~house & ~tree].any()
         assert outline is None or rep["map_moved_m"] == [2.0, 1.0], "the outline must move onto the house"

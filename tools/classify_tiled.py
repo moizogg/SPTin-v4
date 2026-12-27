@@ -292,8 +292,9 @@ def restore(backup: str, ck: str, src_id: dict) -> None:
             os.makedirs(os.path.dirname(out), exist_ok=True)
             _copy(saved, out)
             summ = os.path.join(backup, Path(os.path.dirname(out)).name + ".json")
-            if os.path.exists(summ):
-                _copy(summ, os.path.join(os.path.dirname(out), "run_summary.json"))
+            for saved, name in ((summ, "run_summary.json"), (summ[:-len(".json")] + "_doubts.npz", "doubts.npz")):
+                if os.path.exists(saved):
+                    _copy(saved, os.path.join(os.path.dirname(out), name))
             done[key] = out
     state["done"] = done
     _save(ck, state)
@@ -378,7 +379,8 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict, back
             m = _PCT.search(ln)
             if m:
                 OV["tiles"][t]["cpu"] = max(OV["tiles"][t]["cpu"], min(int(m.group(1)) / 100.0, 0.99))
-        rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", "", "--beat", "30"], tag, cpu_env, on_cpu)
+        rc = _stream([sys.executable, "-m", "tools.classify", path, "--copy-to", "", "--beat", "30", "--no-check-page"],
+                     tag, cpu_env, on_cpu)
         OV["tiles"][t]["cpu"] = 1.0
         OV["cpu_rows"].append((cnt, time.time() - tc))
         summ = os.path.join(C.OUT_ROOT, Path(path).stem, "run_summary.json")
@@ -402,6 +404,8 @@ def run_tiles(tiles, spt: bool, jobs: int, t0: float, ck: str, state: dict, back
                 try:
                     _copy(out, os.path.join(backup, os.path.basename(out)))
                     _copy(summ, os.path.join(backup, Path(path).stem + ".json"))
+                    if os.path.exists(os.path.join(os.path.dirname(summ), "doubts.npz")):
+                        _copy(os.path.join(os.path.dirname(summ), "doubts.npz"), os.path.join(backup, Path(path).stem + "_doubts.npz"))
                     _copy(ck, os.path.join(backup, "checkpoint.json"))
                 except OSError as exc:      # e.g. drive full: the run itself goes on
                     print(f"   BACKUP FAILED for tile {t}: {exc}", flush=True)
@@ -495,10 +499,19 @@ def main() -> None:
     print("classes: " + "  ".join(f"{names.get(int(v), v)} {100 * n / len(cls):.1f}%" for v, n in zip(u, c)))
     print(f"bit-exact (only the class changed): {'PASS' if ok else 'FAIL'}")
     print(f"LAZ: {out_path} ({os.path.getsize(out_path) / 1e6:.0f} MB)")
+    try:
+        from tools.check_buildings import make, report
+        print(report(make({t: os.path.join(os.path.dirname(f), "doubts.npz") for t, f in results.items()}, out_path, p)))
+    except Exception as exc:  # noqa: BLE001
+        print(f"check page: could not be made, the result itself is fine: {exc!r}")
     if a.copy_to:
         os.makedirs(a.copy_to, exist_ok=True)
         dst = os.path.join(a.copy_to, os.path.basename(out_path))
         shutil.copy2(out_path, dst)
+        for q in ("_check.html", "_check.npz"):
+            q = os.path.splitext(out_path)[0] + q
+            if os.path.exists(q):
+                shutil.copy2(q, a.copy_to)
         for t, path, _ in tiles:
             prev = os.path.join(C.OUT_ROOT, Path(path).stem, "classes_preview.png")
             if os.path.exists(prev):

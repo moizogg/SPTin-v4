@@ -45,5 +45,6 @@ class PipelineContext:
     rasters: dict[str, np.ndarray] = field(default_factory=dict)
     probs: dict[str, np.ndarray] = field(default_factory=dict)
     labels: np.ndarray | None = None
+    judge: dict[str, Any] | None = None
     reports: dict[str, Any] = field(default_factory=dict)
     timings: dict[str, float] = field(default_factory=dict)
